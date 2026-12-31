@@ -52,7 +52,7 @@ test "repo is the nearest parent with .git, but never homebrew" {
 
 test "table columns line up" {
     let services = parse_listeners("p7\ncnode\nn*:3000\np8\ncnode\nn*:3000\n")
-    assert render(services) == "PORT  PROCESS  PID   UPTIME  ADDRESS  REPO\n3000  node     7 +1  -       *        -\n"
+    assert render(services) == "PORT  PROCESS  PID   UPTIME  ADDRESS  USED BY  REPO\n3000  node     7 +1  -       *        -        -\n"
 }
 
 test "arguments" {

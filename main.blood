@@ -1,6 +1,6 @@
 namespace port_city
 
-const USAGE: str = "port-city: what is listening on this machine, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n"
+const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n"
 
 /// What the command line asked for.
 @derive(Copy)

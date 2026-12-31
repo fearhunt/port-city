@@ -1,0 +1,105 @@
+namespace port_city
+
+/// A process on this machine connected to a [[Service]]. Later this is a road in the city.
+@derive(std.Json)
+pub struct Client {
+    pub pid: u64
+    pub process: str
+    /// Root of the git checkout it runs from, or empty.
+    pub repo: str
+    /// How many connections it has open to the service.
+    pub connections: u64
+    /// Ports it listens on itself, when it is a service too.
+    pub ports: Vec<u64>
+}
+
+/// One end of an open connection between two processes on this machine.
+pub struct Link {
+    pub pid: u64
+    pub process: str
+    pub local: Address
+    pub remote: Address
+}
+
+/// Reads the open connections in `lsof -Fpcn` output, leaving out those to other machines. A
+/// connection that stays on this machine has the same host at both ends.
+pub fn parse_links(out: str) -> Vec<Link> {
+    let links: Vec<Link> = []
+    let pid: u64 = 0
+    let name = ""
+    for line in out.lines() {
+        if line.starts_with("p") {
+            pid = std.num.parse_u64(line[1..line.len()]) ?? 0
+        } else if line.starts_with("c") {
+            name = line[1..line.len()].clone()
+        } else if line.starts_with("n") && line.contains("->") {
+            let ends = line[1..line.len()].clone().split("->")
+            let .Some(local) = split_address(ends[0]) else { continue }
+            let .Some(remote) = split_address(ends[1]) else { continue }
+            if local.host == remote.host {
+                links.push(Link { pid: pid, process: name.clone(), local: local, remote: remote })
+            }
+        }
+    }
+    links
+}
+
+/// Adds each link to the service it connects to. Every connection is listed once from each
+/// end; the end that is the service itself is skipped, and so is a service calling itself.
+pub fn connect(mut services: Vec<Service>, links: Vec<Link>) {
+    for link in links {
+        let .Some(at) = service_at(services, link.remote) else { continue }
+        if services[at].pids.contains(link.pid) || answers(services, link) {
+            continue
+        }
+        let ports: Vec<u64> = []
+        for s in services {
+            if s.pids.contains(link.pid) {
+                ports.push(s.port)
+            }
+        }
+        add_client(mut services[at].clients, link, ports)
+    }
+}
+
+fn add_client(mut clients: Vec<Client>, link: Link, ports: Vec<u64>) {
+    for c in mut clients {
+        if c.pid == link.pid {
+            c.connections += 1
+            return
+        }
+    }
+    clients.push(Client {
+        pid: link.pid
+        process: link.process.clone()
+        repo: ""
+        connections: 1
+        ports: ports.clone()
+    })
+}
+
+/// Whether `link` is the service's end of a connection: it uses a port its process listens on.
+fn answers(services: Vec<Service>, link: Link) -> bool {
+    for s in services {
+        if s.port == link.local.port && s.pids.contains(link.pid) {
+            return true
+        }
+    }
+    false
+}
+
+/// The service that answers at `to`. An exact address wins over `*`.
+fn service_at(services: Vec<Service>, to: Address) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..services.len() {
+        if services[i].port == to.port {
+            if services[i].addresses.contains(to.host) {
+                return .Some(i)
+            }
+            if services[i].addresses.contains("*") {
+                found = .Some(i)
+            }
+        }
+    }
+    found
+}
