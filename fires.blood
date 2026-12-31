@@ -18,6 +18,7 @@ const EXIT_WITH_STATUS: u32 = 0x84000000
 pub struct City {
     pub services: Vec<Service>
     pub fires: Vec<Fire>
+    pub forgotten: Vec<Forgotten>
 }
 
 /// A service that crashed and whose port nobody has listened on since.
@@ -43,10 +44,12 @@ pub struct Watch {
     pub queue: i32
     pub watched: Map<u64, Watched>
     pub fires: Vec<Fire>
+    /// See [[note_use]].
+    pub used: Map<str, i64>
 }
 
 pub fn new_watch(queue: i32) -> Watch {
-    Watch { queue: queue, watched: Map.new(), fires: [] }
+    Watch { queue: queue, watched: Map.new(), fires: [], used: Map.new() }
 }
 
 /// Surveys the machine and brings `w` up to date with it.
@@ -65,7 +68,9 @@ fails { std.sys.IoError } {
         process_ended(mut w, e.pid, e.status, now)
     }
     let fires = burning(w, services, now)
-    City { services: services, fires: fires }
+    note_use(mut w.used, services, now)
+    let quiet = forgotten(w.used, services, now)
+    City { services: services, fires: fires, forgotten: quiet }
 }
 
 /// Notes who listens on what, and puts out fires on ports that are in use again. Returns the

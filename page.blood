@@ -98,16 +98,21 @@ button.lot:hover svg { transform: translateY(-5px); }
 #crash { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 6px; }
 #crash p { margin: 0 0 8px; }
 #crash[hidden], #fires[hidden] { display: none; }
+.lot.forgotten :is(.l, .r, .t, .w) { filter: saturate(.25); }
+.board { stroke: #e2b878; stroke-width: 4.5; }
+.lot.forgotten .tag { border-style: dashed; }
+.lot.forgotten:not(.selected) .tag, .lot.forgotten:not(.selected) .tag i { color: var(--soft); }
+#idle { margin: 0 0 12px; padding: 8px 10px; border: 1px dashed var(--soft); border-radius: 6px; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
 .lot.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
 .wave { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
-.tag i { font-style: normal; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.tag i { flex: none; font-style: normal; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
 .lot.selected .tag i { color: inherit; }
 .lot .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
 .lot.selected .halo { opacity: 1; }
 .lot:focus-visible .halo { opacity: 1; stroke-dasharray: none; stroke-width: 4; }
-.tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 160px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
+.tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 134px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
 .tag b { font: 700 12px/1.45 ui-monospace, Menlo, monospace; }
 .tag span { overflow: hidden; text-overflow: ellipsis; }
 .lot.selected .tag { background: var(--ink); color: var(--card); border-color: var(--ink); }
@@ -169,6 +174,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <h2><b id="p-port"></b> <span id="p-name"></span></h2>
     <p id="where"></p>
     <div id="crash" hidden><p id="p-crash"></p><button class="tool" id="dismiss">Put out the fire</button></div>
+    <p id="idle" hidden></p>
     <p id="stopped" hidden>Stopped listening. These are its last details.</p>
     <dl>
       <dt>Addresses</dt><dd id="p-addr"></dd>
@@ -191,6 +197,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <p><strong>Glow</strong>: CPU in use. The number shows from 10%, where 100% is one core.</p>
     <p><strong>Antenna</strong>: accepts connections from other devices, unless a firewall stops them.</p>
     <p><strong>Fire</strong>: a service that crashed. It burns until its port is used again or you put it out.</p>
+    <p><strong>Boarded up</strong>: a server from one of your repos with no connections seen for a day or more.</p>
     <p><strong>Small marker</strong>: a client that is not a service.</p>
 </footer>
 <script>
@@ -323,8 +330,8 @@ function face(svg, cls, points) {
   return el("polygon", { class: cls, points: points.map(p => p.join(",")).join(" ") }, svg);
 }
 
-function drawBuilding(item, floors, lights, tank, burning, network) {
-  const shape = [floors, lights, tank, burning, network].join();
+function drawBuilding(item, floors, lights, tank, burning, network, boarded) {
+  const shape = [floors, lights, tank, burning, network, boarded].join();
   if (item.shape === shape) return;
   item.shape = shape;
   const svg = item.svg, h = 14 + floors * 8;
@@ -357,6 +364,7 @@ function drawBuilding(item, floors, lights, tank, burning, network) {
       face(svg, windowClass(), [[x, low], [x + 7, low + rise], [x + 7, low + rise - 5], [x, low - 5]]);
     }
   }
+  if (boarded) el("path", { class: "board", d: `M-26,${-h + 9} L-6,9 M-26,2 L-6,${-h + 16} M26,${-h + 9} L6,9 M26,2 L6,${-h + 16}` }, svg);
   if (burning) drawFire(svg, h);
   else if (network) drawAntenna(svg, h);
 }
@@ -408,6 +416,9 @@ function dismiss(id) {
   try { localStorage.setItem("dismissed", JSON.stringify(dismissed)); } catch { }
 }
 
+const DAY = 86400000;
+const idleFor = since => "no connections for " + plural(Math.floor((Date.now() - since) / DAY), "day");
+
 // Turns the services into what should be standing and which roads join them.
 function model(services, fires) {
   const want = new Map(), links = new Map(), byPort = new Map();
@@ -447,6 +458,14 @@ function render(city) {
   latest = city;
   const services = city.services, fires = city.fires.filter(f => !dismissed.includes(fireId(f)));
   const { want, links } = model(services, fires);
+  // Databases are meant to stay on, even when they run from a repo.
+  let quiet = 0;
+  for (const entry of want.values()) {
+    const s = entry.service;
+    if (entry.fire || !s || entry.district.kind !== "repo") continue;
+    entry.idle = city.forgotten.find(f => f.port === s.port && f.pid === s.pids[0])?.since;
+    if (entry.idle) quiet++;
+  }
   for (const [key, entry] of want) {
     let item = items.get(key);
     // A process that moved to another repo is a new building.
@@ -462,11 +481,12 @@ function render(city) {
       setTag(item, "", n > 1 ? name + " ×" + n : name, name + (entry.visitor.repo ? " in " + entry.visitor.repo : ""));
     } else {
       const s = entry.service, floors = Math.min(8, s.pids.length);
-      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db", !!entry.fire, s.network);
+      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db", !!entry.fire, s.network, !!entry.idle);
+      item.node.classList.toggle("forgotten", !!entry.idle);
       item.node.style.setProperty("--heat", s.cpu < 5 ? 0 : Math.min(1, .25 + s.cpu / 130).toFixed(2));
       item.node.classList.toggle("burning", !!entry.fire);
       setTag(item, String(s.port), s.process, s.port + " " + s.process, !entry.fire && s.cpu >= 10 ? Math.round(s.cpu) + "%" : "");
-      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.fire ? "crashed: " + entry.fire.reason + ", " : ""}${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}${s.network ? ", reachable from other devices" : ""}`);
+      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.fire ? "crashed: " + entry.fire.reason + ", " : ""}${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}${s.network ? ", reachable from other devices" : ""}${entry.idle ? ", " + idleFor(entry.idle) : ""}`);
     }
   }
   for (const [key, item] of items) {
@@ -476,7 +496,7 @@ function render(city) {
   }
   renderRoads(links);
   const count = services.length;
-  setText($("status"), `${plural(count, "service")} · ${plural(links.size, "road")}`);
+  setText($("status"), `${plural(count, "service")} · ${plural(links.size, "road")}${quiet ? " · " + quiet + " forgotten" : ""}`);
   burning = [...want].filter(([, entry]) => entry.fire).map(([key]) => key);
   $("fires").hidden = !burning.length;
   setText($("fires"), "🔥 " + plural(burning.length, "fire"));
@@ -599,6 +619,9 @@ function fillPanel() {
   if (live) { last = item.data.service; item.node.classList.add("selected"); }
   $("stopped").hidden = live;
   const fire = live ? item.data.fire : null;
+  const idle = live && item.data.idle;
+  $("idle").hidden = !idle;
+  if (idle) setText($("idle"), "Forgotten? There have been " + idleFor(idle) + ". If you are done with it, you can stop it.");
   const s = last, state = JSON.stringify([s, fire && fire.at]);
   if (state === shown) return;
   shown = state;

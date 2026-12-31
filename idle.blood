@@ -1,0 +1,42 @@
+namespace port_city
+
+/// How long a service must go without a connection to count as forgotten.
+const FORGOTTEN_MS: i64 = 86400000
+
+/// A service run from a repo that nobody has connected to for a long time.
+@derive(std.Json, Copy)
+pub struct Forgotten {
+    pub port: u64
+    /// Its first process, as in [[Service]].
+    pub pid: u64
+    /// When a connection was last seen, or when it was first seen if there was none, in
+    /// milliseconds since 1970.
+    pub since: i64
+}
+
+/// Brings `used`, the time each service was last seen in use, up to date. A service not seen
+/// before starts at `now`, and a restarted one counts as new.
+pub fn note_use(mut used: Map<str, i64>, services: Vec<Service>, now: i64) {
+    let next: Map<str, i64> = Map.new()
+    for s in services {
+        let key = use_key(s)
+        let last = used.lookup(key) ?? now
+        next.insert(key, if s.connected { now } else { last })
+    }
+    used = next
+}
+
+pub fn forgotten(used: Map<str, i64>, services: Vec<Service>, now: i64) -> Vec<Forgotten> {
+    let out: Vec<Forgotten> = []
+    for s in services {
+        let since = used.lookup(use_key(s)) ?? now
+        if !s.repo.is_empty() && now - since >= FORGOTTEN_MS {
+            out.push(Forgotten { port: s.port, pid: s.pids[0], since: since })
+        }
+    }
+    out
+}
+
+fn use_key(s: Service) -> str {
+    "${s.port}|${s.pids[0]}"
+}

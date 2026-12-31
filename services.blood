@@ -20,6 +20,8 @@ pub struct Service {
     pub cwd: str
     /// Root of the git checkout holding `cwd`, or empty.
     pub repo: str
+    /// Whether anything is connected to it right now, from this machine or another.
+    pub connected: bool
     /// Processes on this machine connected to it right now.
     pub clients: Vec<Client>
 }
@@ -40,6 +42,7 @@ pub fn survey() -> Vec<Service> needs { std.sys.Process, std.sys.Fs } fails { st
         return services
     }
     connect(mut services, parse_links(sockets))
+    mark_connected(mut services, sockets)
     let ids: Vec<str> = []
     for s in services {
         for pid in s.pids {
@@ -154,6 +157,7 @@ fn add_listener(mut services: Vec<Service>, port: u64, host: str, name: str, pid
         memory_kb: 0
         cwd: ""
         repo: ""
+        connected: false
         clients: []
     })
 }

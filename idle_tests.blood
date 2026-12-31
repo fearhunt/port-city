@@ -1,0 +1,53 @@
+namespace port_city
+
+fn dev_server(connected: bool) -> Vec<Service> {
+    let services = parse_listeners("p1\ncnode\nn*:3000\np2\ncredis\nn*:6379\n")
+    services[0].repo = "/code/web-shop"
+    services[0].connected = connected
+    services
+}
+
+test "forgotten after a day without connections, only in a repo" {
+    let used: Map<str, i64> = Map.new()
+    note_use(mut used, dev_server(false), 1000)
+    note_use(mut used, dev_server(false), 2000)
+    assert forgotten(used, dev_server(false), 999 + FORGOTTEN_MS).is_empty()
+    let got = forgotten(used, dev_server(false), 1000 + FORGOTTEN_MS)
+    assert got.len() == 1
+    assert got[0].port == 3000
+    assert got[0].since == 1000
+}
+
+test "a connection starts the day again" {
+    let used: Map<str, i64> = Map.new()
+    note_use(mut used, dev_server(false), 1000)
+    note_use(mut used, dev_server(true), 5000)
+    note_use(mut used, dev_server(false), 6000)
+    assert forgotten(used, dev_server(false), 4999 + FORGOTTEN_MS).is_empty()
+    assert forgotten(used, dev_server(false), 5000 + FORGOTTEN_MS).len() == 1
+}
+
+test "a restarted service is new" {
+    let used: Map<str, i64> = Map.new()
+    note_use(mut used, dev_server(false), 1000)
+    let again = dev_server(false)
+    again[0].pids = [9]
+    note_use(mut used, again, FORGOTTEN_MS)
+    assert forgotten(used, again, 1000 + FORGOTTEN_MS).is_empty()
+}
+
+test "connections from other devices count as use" {
+    let out = "p1\ncnode\nn*:3000\np2\ncnode\nn*:3001\np5\ncworker\nn192.168.1.5:3000->192.168.1.9:51000\nn10.0.0.2:50003->93.184.216.34:3001\n"
+    let services = parse_listeners(out)
+    mark_connected(mut services, out)
+    assert services[0].connected
+    assert !services[1].connected
+}
+
+test "a client waiting on a hung server counts as use" {
+    let out = "p1\ncnode\nn*:3000\np5\nccurl\nn127.0.0.1:50001->127.0.0.1:3000\n"
+    let services = parse_listeners(out)
+    connect(mut services, parse_links(out))
+    mark_connected(mut services, out)
+    assert services[0].connected
+}

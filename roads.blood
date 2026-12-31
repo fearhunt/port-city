@@ -62,6 +62,24 @@ pub fn connect(mut services: Vec<Service>, links: Vec<Link>) {
     }
 }
 
+/// Marks the services with an open connection, from anywhere. The answering end uses the
+/// service's port, whichever of its processes holds it. A hung server never takes its end, so
+/// known clients count too: call this after [[connect]].
+pub fn mark_connected(mut services: Vec<Service>, out: str) {
+    let ports: Set<u64> = Set.new()
+    for line in out.lines() {
+        if line.starts_with("n") && line.contains("->") {
+            let ends = line[1..line.len()].clone().split("->")
+            if split_address(ends[0]) is .Some(local) {
+                let _ = ports.insert(local.port)
+            }
+        }
+    }
+    for s in mut services {
+        s.connected = ports.contains(s.port) || !s.clients.is_empty()
+    }
+}
+
 fn add_client(mut clients: Vec<Client>, link: Link, ports: Vec<u64>) {
     for c in mut clients {
         if c.pid == link.pid {

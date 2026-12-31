@@ -77,6 +77,10 @@ notification when a service crashes.
   one.
 - **Fires** are services that crashed. A fire burns for a day, until something listens on the
   port again, or until you put it out from the building's details.
+- **Boarded-up buildings** are forgotten servers: run from a repo, not a database, and with no
+  connections seen for a day or more. Port City only remembers this while it runs, and looks
+  every 10 seconds (2 while the page is open), so it misses very short visits. Keep it running
+  with `service install`, below.
 - **Click a building**, or focus it and press Enter, for its details.
 
 The page asks for new data every 2 seconds while its tab is visible. Drag or use the arrow
@@ -123,7 +127,7 @@ Only `serve` uses the network, and only on loopback:
 
 - It listens on `127.0.0.1`, never on other interfaces.
 - It answers `GET /`, `GET /api/services` (the same JSON as `--json`) and `GET /api/city` (the
-  same with fires), and nothing else.
+  same with fires and forgotten servers), and nothing else.
 - It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
   no CORS headers, so other web pages cannot read your data.
 - The page loads nothing from elsewhere.
@@ -155,10 +159,10 @@ Done:
 - [x] Live metrics: CPU and memory for each service
 - [x] Network marker: which services accept connections from other devices
 - [x] Crash notifications
+- [x] Forgotten servers: those with nobody connected for a day or more
 
 Next, in this order:
 
-- [ ] Forgotten servers: show those that have been up for days with nobody connected
 - [ ] City history: what started, stopped and crashed today
 - [ ] Copy a service's folder and start command, to restart it yourself
 
@@ -187,6 +191,7 @@ blood test
 | `server.blood` | The local web server behind `serve` |
 | `fires.blood` | Watches how services end, and keeps the fires |
 | `alerts.blood` | Decides which crashes to announce, and shows the notification |
+| `idle.blood` | Remembers when each service was last used |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |
