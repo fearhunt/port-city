@@ -1,0 +1,33 @@
+namespace port_city
+
+fn get(path: str, host: str) -> Route {
+    route("GET $path HTTP/1.1\r\nHost: $host\r\nAccept: */*\r\n\r\n", 7717)
+}
+
+test "the two routes and nothing else" {
+    assert get("/", "127.0.0.1:7717") == Route.Page
+    assert get("/api/services", "localhost:7717") == Route.Services
+    assert get("/api/services/", "127.0.0.1:7717") == Route.NotFound
+    assert get("/favicon.ico", "127.0.0.1:7717") == Route.NotFound
+}
+
+test "only GET" {
+    assert route("POST /api/services HTTP/1.1\r\nHost: 127.0.0.1:7717\r\n\r\n", 7717) == Route.NotGet
+    assert route("HEAD / HTTP/1.1\r\nHost: 127.0.0.1:7717\r\n\r\n", 7717) == Route.NotGet
+    assert route("OPTIONS / HTTP/1.1\r\nHost: 127.0.0.1:7717\r\n\r\n", 7717) == Route.NotGet
+}
+
+test "only this server's loopback names" {
+    assert get("/", "evil.example:7717") == Route.BadHost
+    assert get("/", "127.0.0.1.evil.example:7717") == Route.BadHost
+    assert get("/", "127.0.0.1:8000") == Route.BadHost
+    assert get("/", "127.0.0.1") == Route.BadHost
+    assert route("GET / HTTP/1.1\r\n\r\n", 7717) == Route.BadHost
+    assert route("GET / HTTP/1.1\r\nHost: 127.0.0.1:7717\r\nhost: evil.example\r\n\r\n", 7717) == Route.BadHost
+    assert route("GET / HTTP/1.1\r\nhOsT:localhost:7717\r\n\r\n", 7717) == Route.Page
+}
+
+test "not a request" {
+    assert route("", 7717) == Route.BadRequest
+    assert route("hello\r\n\r\n", 7717) == Route.BadRequest
+}

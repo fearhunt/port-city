@@ -60,4 +60,20 @@ test "arguments" {
     assert ok is .Ok(o) && o.json && o.port == .Some(3000)
     assert parse_args(["70000"]).is_err()
     assert parse_args(["--nope"]).is_err()
+    assert parse_args(["--port", "8000"]).is_err()
+}
+
+test "serve arguments" {
+    let plain = parse_args(["serve"])
+    assert plain is .Ok(a) && a.serve && !a.no_open && a.port.is_none()
+    let full = parse_args(["serve", "--no-open", "--port", "8000"])
+    assert full is .Ok(b) && b.serve && b.no_open && b.port == .Some(8000)
+    let help = parse_args(["serve", "--help"])
+    assert help is .Ok(c) && c.help
+    assert parse_args(["serve", "--port"]).is_err()
+    assert parse_args(["serve", "--port", "0"]).is_err()
+    assert parse_args(["serve", "--port", "70000"]).is_err()
+    assert parse_args(["serve", "--json"]).is_err()
+    assert parse_args(["serve", "3000"]).is_err()
+    assert parse_args(["3000", "serve"]).is_err()
 }

@@ -1,0 +1,188 @@
+namespace port_city
+
+/// Where `serve` listens unless `--port` says otherwise.
+pub const DEFAULT_PORT: u64 = 7717
+
+/// Connections handled at once, so one slow client does not hold up the others.
+const WORKERS: u64 = 8
+
+/// Longest a connection may take, from accept to the last byte sent.
+const DEADLINE_MS: i64 = 5000
+
+/// Longest request head read before giving up on it.
+const MAX_HEAD: u64 = 8192
+
+/// What a request asks for, or why it is refused.
+@derive(Copy, Eq, Show)
+pub enum Route {
+    Page
+    Services
+    NotFound
+    NotGet
+    BadHost
+    BadRequest
+}
+
+/// Reads a request head. A `Host` other than this server's own loopback address is refused
+/// first, so a web page whose domain resolves to 127.0.0.1 cannot read the data.
+pub fn route(head: str, port: u64) -> Route {
+    let lines = head.lines()
+    if lines.is_empty() {
+        return .BadRequest
+    }
+    let request = lines[0].clone().split(" ")
+    if request.len() != 3 || !request[2].starts_with("HTTP/1.") {
+        return .BadRequest
+    }
+    let hosts: u64 = 0
+    let local = false
+    for i in 1..lines.len() {
+        let line = lines[i].clone()
+        let colon = line.find(":") ?? 0
+        if std.text.eq_ignore_ascii_case(line[0..colon].clone(), "host") {
+            let host = line[colon + 1..line.len()].trim()
+            hosts += 1
+            local = host == "127.0.0.1:$port" || host == "localhost:$port"
+        }
+    }
+    if hosts != 1 || !local {
+        .BadHost
+    } else if request[0] != "GET" {
+        .NotGet
+    } else if request[1] == "/" {
+        .Page
+    } else if request[1] == "/api/services" {
+        .Services
+    } else {
+        .NotFound
+    }
+}
+
+/// Serves the city on 127.0.0.1 until the process is stopped. Returns only if it cannot
+/// start, with the exit code.
+pub fn serve(port: u64, open: bool) -> u8
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+fails { std.sys.IoError } {
+    let addr = std.sys.SocketAddr.localhost(port.to_u16())
+    // Ask first: with `reuse_addr`, macOS lets us bind 127.0.0.1 beside another program's
+    // `*` listener on the same port and take its local traffic.
+    if answering(addr) {
+        std.sys.Stdio.eprintln("port-city: port $port is already in use; pick another with --port N")
+        return 1
+    }
+    // `reuse_addr` lets a restart bind while old connections are still closing.
+    let options = std.sys.ListenOptions { reuse_addr: true, reuse_port: false, backlog: 64, v6_only: .None }
+    let listener = match try std.sys.Net.listen(addr, options) {
+        .Ok(fd) => fd
+        .Err(e) => {
+            std.sys.Stdio.eprintln("port-city: cannot listen on port $port (${e}); pick another with --port N")
+            return 1
+        }
+    }
+    defer std.sys.Net.close_quiet(listener)
+    let url = "http://127.0.0.1:$port/"
+    std.sys.Stdio.write_out("Port City is at $url (Ctrl-C to stop)\n")?
+    if open {
+        let cmd = std.sys.command("open")
+        cmd.args = [url.clone()]
+        let opened = match try std.sys.Process.run_status(cmd) {
+            .Ok(out) => out.status == std.sys.Exit.Code { code: 0 }
+            .Err(_) => false
+        }
+        if !opened {
+            std.sys.Stdio.eprintln("port-city: could not open a browser; visit the address above")
+        }
+    }
+    run_workers(listener, port)
+    1
+}
+
+/// Borrows the listener: forked tasks may share a borrow, not take the socket.
+fn run_workers(listener: std.os.Fd, port: u64)
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..WORKERS {
+            workers.push_linear(fork { accept_forever(listener, port) })
+        }
+        workers.drain_with { move t => std.tasks.Task.join_ok(move t) }
+    }
+}
+
+fn answering(addr: std.sys.SocketAddr) -> bool needs { std.sys.Net } {
+    let wait = std.os.Timespec { sec: 1, nsec: 0 }
+    match try std.sys.Net.connect(addr, .Some(wait)) {
+        .Ok(fd) => {
+            std.sys.Net.close_quiet(fd)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+fn accept_forever(listener: std.os.Fd, port: u64)
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    while true {
+        match try std.sys.Net.accept(listener) {
+            .Ok(conn) => {
+                try {
+                    answer_in_time(conn, port)?
+                } catch {
+                    // Only this connection is lost; say so and keep serving.
+                    std.sys.IoError { kind } => std.sys.Stdio.eprintln("port-city: a connection failed: ${kind}")
+                }
+                std.sys.Net.close_quiet(conn)
+            }
+            // Out of descriptors, most likely: wait rather than spin.
+            .Err(_) => std.tasks.sleep(std.time.millis(100)) ?? ()
+        }
+    }
+}
+
+/// A client that stalls gets `DEADLINE_MS` and is then told so.
+fn answer_in_time(conn: std.os.Fd, port: u64)
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.tasks.Tasks }
+fails { std.sys.IoError } {
+    try {
+        with_timeout(std.time.millis(DEADLINE_MS)) { answer(conn, port)? }
+    } catch {
+        std.tasks.Timeout { .. } => respond(conn, "408 Request Timeout", "text/plain", "too slow\n")?
+        _ => ?
+    }
+}
+
+fn answer(conn: std.os.Fd, port: u64)
+needs { std.sys.Net, std.sys.Process, std.sys.Fs }
+fails { std.sys.IoError } {
+    let head = std.bytes.Bytes.new()
+    let text = ""
+    while !text.contains("\r\n\r\n") {
+        if head.len() >= MAX_HEAD || std.sys.Net.recv(conn, mut head)? == 0 {
+            break
+        }
+        text = std.text.from_utf8_slice(head.view_of()) ?? ""
+    }
+    let wanted = if text.contains("\r\n\r\n") { route(text, port) } else { Route.BadRequest }
+    match wanted {
+        .Page => respond(conn, "200 OK", "text/html", PAGE)?
+        .Services => match try survey() {
+            .Ok(services) => respond(conn, "200 OK", "application/json", std.json.encode(services))?
+            .Err(_) => respond(conn, "500 Internal Server Error", "text/plain", "could not read the services\n")?
+        }
+        .NotFound => respond(conn, "404 Not Found", "text/plain", "not found\n")?
+        .NotGet => respond(conn, "405 Method Not Allowed", "text/plain", "GET only\n")?
+        .BadHost => respond(conn, "403 Forbidden", "text/plain", "unexpected Host header\n")?
+        .BadRequest => respond(conn, "400 Bad Request", "text/plain", "bad request\n")?
+    }
+}
+
+/// Sends one whole response. The policy header stops the page from loading anything from
+/// elsewhere; no CORS header is sent, so other sites cannot read the replies.
+fn respond(conn: std.os.Fd, status: str, kind: str, body: str)
+needs { std.sys.Net }
+fails { std.sys.IoError } {
+    let head = "HTTP/1.1 $status\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'\r\n\r\n"
+    std.sys.Net.send(conn, std.bytes.of_str(head))?
+    std.sys.Net.send(conn, std.bytes.of_str(body))?
+    std.sys.Net.shutdown_write(conn)?
+}

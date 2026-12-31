@@ -1,0 +1,677 @@
+namespace port_city
+
+/// The city view, sent as it is for `GET /`. It lives in a string because Blood cannot embed
+/// a file at build time, and the installed binary must not need the repo.
+const PAGE: str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Port City</title>
+<!-- icon.svg, inlined: the page is the only file served. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23172137'/%3E%3Cpath d='M32 60 4 46 32 32 60 46Z' fill='%2333415f'/%3E%3Cpath d='M12 16 26 23V53L12 46Z' fill='%23b8401f'/%3E%3Cpath d='M40 16 26 23V53L40 46Z' fill='%23e0663f'/%3E%3Cpath d='M26 9 40 16 26 23 12 16Z' fill='%23ffb59a'/%3E%3Cpath d='M34 34 45 39.5V55L34 49.5Z' fill='%232b6f7c'/%3E%3Cpath d='M56 34 45 39.5V55L56 49.5Z' fill='%233f97a6'/%3E%3Cpath d='M45 28.5 56 34 45 39.5 34 34Z' fill='%23a5dbe3'/%3E%3Cpath d='M15.5 23 22.5 26.5V32.5L15.5 29ZM15.5 34 22.5 37.5V43.5L15.5 40ZM36.5 23 29.5 26.5V32.5L36.5 29Z' fill='%23ffd35c'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --sky: #efe7d6; --grid: #e2d8c2; --ink: #1d2a3a; --soft: #55606e; --card: #fffaf0;
+  --line: #c9bda3; --accent: #b8401f; --road: #7d8794; --car: #b8401f;
+  --lit: #ffb52e; --glass: #2f4258; --ok: #1f7a55; --bad: #a32020;
+  --sys: #a9a595; --db: #3f7f8c; --vis: #8b7aa8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sky: #0e1524; --grid: #172034; --ink: #eef1f8; --soft: #a6b0c3; --card: #172137;
+    --line: #33415f; --accent: #ff9a6b; --road: #46546f; --car: #ffd27a;
+    --lit: #ffd35c; --glass: #0b101c; --ok: #5fd3a0; --bad: #ff8b8b;
+    --sys: #586077; --db: #3d8c99; --vis: #7a6a9e;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { background: var(--sky); color: var(--ink); font: 14px/1.4 "Avenir Next", system-ui, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); z-index: 3; }
+h1 { margin: 0; font: 700 20px/1 "Avenir Next Condensed", "Avenir Next", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+h1 span { color: var(--accent); }
+#status { color: var(--soft); font-variant-numeric: tabular-nums; }
+#status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--ok); }
+.down #status { color: var(--bad); font-weight: 600; }
+.down #status::before { background: var(--bad); border-radius: 0; }
+.tools { margin-left: auto; display: flex; gap: 6px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.tool { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; min-width: 32px; }
+.tool:hover { border-color: var(--accent); }
+.tool[aria-expanded="true"] { background: var(--ink); color: var(--card); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#banner { display: none; position: absolute; left: 0; right: 0; top: 0; z-index: 20000; padding: 8px 16px; background: var(--bad); color: var(--sky); font-weight: 600; }
+.down #banner { display: block; }
+#stage { position: relative; flex: 1; overflow: hidden; touch-action: none; cursor: grab;
+  background-image: linear-gradient(30deg, transparent 49.4%, var(--grid) 50%, transparent 50.6%), linear-gradient(-30deg, transparent 49.4%, var(--grid) 50%, transparent 50.6%);
+  background-size: 104px 60px; }
+#stage.dragging { cursor: grabbing; }
+.down #world { filter: saturate(.25); opacity: .75; }
+#world, #ground, #cars, #lots { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+#world { transform-origin: 0 0; }
+#ground { overflow: visible; width: 1px; height: 1px; pointer-events: none; }
+
+.plate { transition: opacity .5s; }
+.plate.gone, .plate.new { opacity: 0; }
+.plate .top { fill: color-mix(in srgb, var(--c) 20%, var(--card)); stroke: var(--c); stroke-width: 1.5; }
+.plate .side { fill: color-mix(in srgb, var(--c) 55%, var(--ink)); }
+.plate.repo .top { fill: color-mix(in srgb, var(--c) 34%, var(--card)); stroke-width: 3; }
+.sign { position: absolute; transform: translate(-50%, -50%); padding: 1px 9px; white-space: nowrap; pointer-events: none; border-radius: 3px; background: var(--ink); color: var(--card); font: 600 11px/1.5 "Avenir Next Condensed", system-ui, sans-serif; letter-spacing: .12em; transition: opacity .5s; }
+.sign.repo { font-size: 15px; font-weight: 700; letter-spacing: .05em; }
+.sign.new, .sign.gone { opacity: 0; }
+
+.road { fill: none; stroke: var(--road); stroke-linecap: round; stroke-linejoin: round; opacity: .8; transition: opacity .2s; }
+.picking .road { opacity: .18; }
+.picking .road.on { opacity: 1; stroke: var(--accent); }
+.car { position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--car); box-shadow: 0 0 6px var(--car); }
+.picking .car { opacity: .2; }
+.picking .car.on { opacity: 1; }
+
+.lot { position: absolute; width: 64px; height: 44px; margin: -28px 0 0 -32px; transform-origin: 32px 28px; pointer-events: none; background: none; border: 0; padding: 0; transition: transform .6s cubic-bezier(.2,.8,.2,1), opacity .5s; }
+.lot.new { transform: translateY(36px); opacity: 0; }
+.lot.gone { transform: translateY(48px); opacity: 0; transition-timing-function: ease-in; }
+.lot:focus { outline: none; }
+.lot svg { position: absolute; left: -28px; top: -82px; width: 120px; height: 136px; overflow: visible; transition: transform .18s ease-out; }
+.lot svg * { pointer-events: visiblePainted; }
+button.lot svg * { cursor: pointer; }
+button.lot:hover svg { transform: translateY(-5px); }
+.lot .l { fill: color-mix(in srgb, var(--c) 78%, #000); }
+.lot .r { fill: color-mix(in srgb, var(--c) 96%, #000); }
+.lot .t { fill: color-mix(in srgb, var(--c) 62%, #fff); }
+.lot .edge { stroke: color-mix(in srgb, var(--c) 40%, var(--ink)); stroke-width: 1; stroke-linejoin: round; }
+.lot .w { fill: var(--glass); }
+.lot .w.lit { fill: var(--lit); }
+.lot .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
+.lot.selected .halo { opacity: 1; }
+.lot:focus-visible .halo { opacity: 1; stroke-dasharray: none; stroke-width: 4; }
+.tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 134px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
+.tag b { font: 700 12px/1.45 ui-monospace, Menlo, monospace; }
+.tag span { overflow: hidden; text-overflow: ellipsis; }
+.lot.selected .tag { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.lot:focus-visible .tag { border: 2px solid var(--accent); }
+.visitor .tag { top: 37px; font-size: 11px; color: var(--soft); border-style: dashed; }
+
+#empty { position: absolute; inset: 40% 16px auto; text-align: center; font-size: 18px; color: var(--soft); }
+#legend { display: flex; flex-wrap: wrap; gap: 2px 22px; padding: 7px 16px; background: var(--card); border-top: 1px solid var(--line); font-size: 12.5px; }
+#legend[hidden] { display: none; }
+#legend p { margin: 0; }
+#panel { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0003; cursor: auto; right: 12px; top: 12px; bottom: 12px; width: 340px; overflow: auto; padding: 16px; overflow-wrap: anywhere; touch-action: auto; transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s, visibility .28s; }
+#panel.closed { transform: translateX(24px); opacity: 0; visibility: hidden; }
+#panel h2 { margin: 0 40px 2px 0; font-size: 22px; line-height: 1.2; }
+#panel h2 b { font-family: ui-monospace, Menlo, monospace; color: var(--accent); }
+#close { position: absolute; right: 10px; top: 10px; }
+#where { margin: 0 0 12px; color: var(--soft); }
+#stopped { margin: 0 0 12px; padding: 6px 10px; border: 1px dashed var(--bad); border-radius: 6px; }
+dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; }
+dt { color: var(--soft); }
+dd { margin: 0; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+h3 { margin: 18px 0 6px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
+ul { margin: 0; padding: 0; list-style: none; }
+li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+li em { font-style: normal; color: var(--soft); white-space: nowrap; }
+
+@media (max-width: 720px) {
+  header { padding: 8px 10px; }
+  #panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 58%; }
+  #panel.closed { transform: translateY(24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { transition: none !important; }
+  #cars { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Port <span>City</span></h1>
+  <div id="status">Connecting…</div>
+  <div class="tools">
+    <button class="tool" id="out" aria-label="Zoom out">−</button>
+    <button class="tool" id="in" aria-label="Zoom in">+</button>
+    <button class="tool" id="fit">Fit city</button>
+    <button class="tool" id="key" aria-expanded="true" aria-controls="legend">Legend</button>
+  </div>
+</header>
+<main id="stage" tabindex="-1" aria-label="City map. Drag or use the arrow keys to move, plus and minus to zoom.">
+  <div id="banner" role="alert">Lost contact with port-city. This is the last picture; retrying.</div>
+  <div id="world">
+    <svg id="ground" aria-hidden="true"><g id="plates"></g><g id="roads"></g></svg>
+    <div id="cars" aria-hidden="true"></div>
+    <div id="lots"></div>
+  </div>
+  <div id="empty" hidden>Nothing is listening. Start a server and a building will rise.</div>
+  <aside id="panel" class="closed" aria-label="Service details">
+    <button class="tool" id="close" aria-label="Close details">✕</button>
+    <h2><b id="p-port"></b> <span id="p-name"></span></h2>
+    <p id="where"></p>
+    <p id="stopped" hidden>Stopped listening. These are its last details.</p>
+    <dl>
+      <dt>Addresses</dt><dd id="p-addr"></dd>
+      <dt>Process ids</dt><dd id="p-pids"></dd>
+      <dt>Uptime</dt><dd id="p-up"></dd>
+      <dt>Directory</dt><dd id="p-cwd"></dd>
+      <dt>Repo</dt><dd id="p-repo"></dd>
+    </dl>
+    <h3>Used by</h3>
+    <ul id="p-clients"></ul>
+  </aside>
+</main>
+<footer id="legend">
+    <p><strong>Building</strong>: a service. Each floor is one process sharing the port (8 at most).</p>
+    <p><strong>Lit windows</strong>: open connections from this machine, one each until all are lit.</p>
+    <p><strong>Road</strong>: open connections between two. Wider and busier means more.</p>
+    <p><strong>Small marker</strong>: a client that is not a service.</p>
+</footer>
+<script>
+"use strict";
+const HW = 100, HH = 56, BLOCK = 2.3;
+const DATABASES = /^(postgres|postmaster|mysqld|mariadbd|redis-server|redis-sentinel|mongod|mongos|memcached|clickhouse|cockroach|etcd|influxd|meilisearch|qdrant)$/i;
+const REPO_COLORS = ["#d9603b", "#3d73c9", "#2f9461", "#b9467e", "#c08a12", "#7357c4"];
+// Each kind of district grows outwards in its own quarter, so none ever has to move.
+const QUARTERS = { repo: [1, 1], db: [1, -1], visitors: [-1, 1], system: [-1, -1] };
+const $ = id => document.getElementById(id);
+const stage = $("stage"), world = $("world"), panel = $("panel");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+const items = new Map();   // buildings and visitors by key
+const blocks = new Map();  // "i,j" -> { district, kind, slots, el }
+const roads = new Map();   // "from>to" -> { path, cars }
+const colors = new Map();
+let selected = null, first = true, moved = false;
+
+function el(tag, attrs, parent) {
+  const svg = ["svg", "g", "polygon", "path", "ellipse"].includes(tag);
+  const node = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const name in attrs) node.setAttribute(name, attrs[name]);
+  if (parent) parent.append(node);
+  return node;
+}
+function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+const base = path => path.split("/").filter(Boolean).pop() || path;
+const plural = (n, word) => n + " " + word + (n === 1 ? "" : word.endsWith("s") ? "es" : "s");
+const iso = (u, v) => ({ x: (u - v) * HW, y: (u + v) * HH });
+
+function districtOf(service) {
+  if (DATABASES.test(service.process.split(/[ :]/)[0])) return { id: "db", kind: "db", name: "DATABASES" };
+  if (service.repo) return { id: service.repo, kind: "repo", name: base(service.repo) };
+  return { id: "system", kind: "system", name: "SYSTEM" };
+}
+
+function colorOf(district) {
+  if (district.kind !== "repo") return "var(--" + (district.kind === "db" ? "db" : district.kind === "system" ? "sys" : "vis") + ")";
+  if (!colors.has(district.id)) colors.set(district.id, REPO_COLORS[colors.size % REPO_COLORS.length]);
+  return colors.get(district.id);
+}
+
+// The n-th block of a quarter, walking diagonals out from the centre.
+function quarterBlock(kind, n) {
+  let d = 0;
+  while (n > d) { n -= d + 1; d++; }
+  const [sx, sy] = QUARTERS[kind];
+  const a = d - n, b = n;
+  return [sx > 0 ? a : -a - 1, sy > 0 ? b : -b - 1];
+}
+
+// A free lot in one of the district's blocks, or in a new block.
+function claim(district, key) {
+  for (const block of blocks.values()) {
+    if (block.district !== district.id) continue;
+    const slot = block.slots.indexOf(null);
+    if (slot >= 0) { block.slots[slot] = key; return { block, slot }; }
+  }
+  for (let n = 0; ; n++) {
+    const [i, j] = quarterBlock(district.kind, n);
+    const at = i + "," + j;
+    if (blocks.has(at)) continue;
+    // Two repos in directories of the same name are told apart by the parent directory.
+    const twin = district.kind === "repo" && [...blocks.values()].some(b => b.name === district.name && b.district !== district.id);
+    const label = twin ? district.id.split("/").slice(-2).join("/") : district.name;
+    const block = { at, i, j, district: district.id, name: district.name, slots: [key, null, null, null], parts: [plate(i, j, district), sign(i, j, district, label)] };
+    blocks.set(at, block);
+    return { block, slot: 0 };
+  }
+}
+
+function plate(i, j, district) {
+  const g = el("g", { class: "plate new " + district.kind }, null);
+  g.style.setProperty("--c", colorOf(district));
+  const u = i * BLOCK, v = j * BLOCK;
+  const [a, b, c, d] = [iso(u, v), iso(u + 2, v), iso(u + 2, v + 2), iso(u, v + 2)];
+  const depth = district.kind === "repo" ? 14 : 6;
+  const pts = list => list.map(p => p.x + "," + p.y).join(" ");
+  const down = p => ({ x: p.x, y: p.y + depth });
+  el("polygon", { class: "side", points: pts([d, c, b, down(b), down(c), down(d)]) }, g);
+  el("polygon", { class: "top", points: pts([a, b, c, d]) }, g);
+  // Back plates first, so the sides of those in front overlap them.
+  g.dataset.depth = i + j;
+  const after = [...$("plates").children].find(other => +other.dataset.depth > i + j);
+  $("plates").insertBefore(g, after || null);
+  requestAnimationFrame(() => requestAnimationFrame(() => g.classList.remove("new")));
+  return g;
+}
+
+// The district's name on its front corner, over the roads but behind buildings further forward.
+function sign(i, j, district, label) {
+  const node = el("div", { class: "sign new " + district.kind, "aria-hidden": "true" }, $("lots"));
+  const at = iso(i * BLOCK + 2, j * BLOCK + 2);
+  node.textContent = label.length > 24 ? label.slice(0, 23) + "…" : label;
+  node.style.left = at.x + "px";
+  node.style.top = at.y + 4 + "px";
+  node.style.zIndex = Math.round(at.y) + 10000;
+  requestAnimationFrame(() => requestAnimationFrame(() => node.classList.remove("new")));
+  return node;
+}
+
+function create(key, district, visitor) {
+  const { block, slot } = claim(district, key);
+  const u = block.i * BLOCK + (slot === 1 || slot === 3 ? 1.5 : .5);
+  const v = block.j * BLOCK + (slot === 2 || slot === 3 ? 1.5 : .5);
+  const node = el(visitor ? "div" : "button", { class: "lot new" + (visitor ? " visitor" : "") });
+  const at = iso(u, v);
+  node.style.left = at.x + "px";
+  node.style.top = at.y + "px";
+  node.style.zIndex = Math.round(at.y) + 10000;
+  node.style.setProperty("--c", colorOf(district));
+  const svg = el("svg", { viewBox: "-60 -110 120 136", "aria-hidden": "true" }, node);
+  const tag = el("span", { class: "tag" }, node);
+  const item = { key, node, svg, tag, block, slot, u, v, visitor, shape: "" };
+  if (!visitor) {
+    node.type = "button";
+    node.addEventListener("click", () => select(key));
+    node.addEventListener("focus", () => { if (node.matches(":focus-visible")) reveal(item); });
+  }
+  $("lots").append(node);
+  items.set(key, item);
+  if (first) node.style.transitionDelay = Math.min(400, Math.max(0, (u + v) * 60)) + "ms";
+  requestAnimationFrame(() => requestAnimationFrame(() => node.classList.remove("new")));
+  setTimeout(() => node.style.transitionDelay = "", 1100);
+  return item;
+}
+
+function face(svg, cls, points) {
+  return el("polygon", { class: cls, points: points.map(p => p.join(",")).join(" ") }, svg);
+}
+
+function drawBuilding(item, floors, lights, tank) {
+  const shape = floors + ":" + lights + ":" + tank;
+  if (item.shape === shape) return;
+  item.shape = shape;
+  const svg = item.svg, h = 14 + floors * 8;
+  svg.replaceChildren();
+  el("ellipse", { class: "halo", cx: 0, cy: 0, rx: 54, ry: 28 }, svg);
+  let lit = lights;
+  const windowClass = () => lit-- > 0 ? "w lit" : "w";
+  if (tank) {
+    el("path", { class: "r edge", d: `M-34,${-h} L-34,0 A34,17 0 0 0 34,0 L34,${-h} Z` }, svg);
+    for (let f = 0; f < floors; f++) {
+      for (const x of [-21, -7, 7, 21]) {
+        const y = -f * 8 - 10 + 17 * Math.sqrt(1 - (x / 34) ** 2);
+        el("ellipse", { class: windowClass(), cx: x, cy: y - 2, rx: 3.5, ry: 2.6 }, svg);
+      }
+    }
+    el("ellipse", { class: "t edge", cx: 0, cy: -h, rx: 34, ry: 17 }, svg);
+    return;
+  }
+  face(svg, "l edge", [[-32, 0], [0, 16], [0, 16 - h], [-32, -h]]);
+  face(svg, "r edge", [[0, 16], [32, 0], [32, -h], [0, 16 - h]]);
+  face(svg, "t edge", [[-32, -h], [0, 16 - h], [32, -h], [0, -16 - h]]);
+  for (let f = 0; f < floors; f++) {
+    // Two windows on each face; `x` runs from the left corner, the slope follows the wall.
+    for (const x of [-26, -13, 6, 19]) {
+      const y = x < 0 ? (x + 32) / 2 : 16 - x / 2;
+      const rise = x < 0 ? 3.5 : -3.5, low = y - 7 - f * 8;
+      face(svg, windowClass(), [[x, low], [x + 7, low + rise], [x + 7, low + rise - 5], [x, low - 5]]);
+    }
+  }
+}
+
+function drawVisitor(item) {
+  if (item.shape) return;
+  item.shape = "v";
+  el("ellipse", { class: "l edge", cx: 0, cy: 0, rx: 16, ry: 8 }, item.svg);
+  face(item.svg, "r edge", [[-9, 0], [-6, -16], [6, -16], [9, 0]]);
+  el("ellipse", { class: "t edge", cx: 0, cy: -22, rx: 8, ry: 8 }, item.svg);
+}
+
+function setTag(item, strong, text, title) {
+  if (!item.tag.firstChild) { el("b", {}, item.tag); el("span", {}, item.tag); }
+  const [b, span] = item.tag.children;
+  b.hidden = !strong;
+  setText(b, strong);
+  setText(span, text);
+  item.tag.title = title;
+}
+
+// Turns the services into what should be standing and which roads join them.
+function model(services) {
+  const want = new Map(), links = new Map(), byPort = new Map();
+  const sorted = [...services].sort((a, b) => a.port - b.port);
+  for (const s of sorted) {
+    const key = "s|" + s.port + "|" + s.process;
+    want.set(key, { service: s, district: districtOf(s), connections: s.clients.reduce((n, c) => n + c.connections, 0) });
+    byPort.set(s.port, [...(byPort.get(s.port) || []), [key, s]]);
+  }
+  for (const [key, entry] of [...want]) {
+    for (const c of entry.service.clients) {
+      let from = c.ports.flatMap(p => byPort.get(p) || []).find(([, s]) => s.pids.includes(c.pid))?.[0];
+      if (!from) {
+        from = "v|" + c.process + "|" + c.repo;
+        if (!want.has(from)) {
+          const district = c.repo ? { id: c.repo, kind: "repo", name: base(c.repo) } : { id: "visitors", kind: "visitors", name: "VISITORS" };
+          want.set(from, { visitor: c, district, pids: new Set() });
+        }
+        want.get(from).pids.add(c.pid);
+      }
+      const id = from + ">" + key;
+      const link = links.get(id) || { from, to: key, connections: 0 };
+      link.connections += c.connections;
+      links.set(id, link);
+    }
+  }
+  return { want, links };
+}
+
+function render(services) {
+  const { want, links } = model(services);
+  for (const [key, entry] of want) {
+    let item = items.get(key);
+    // A process that moved to another repo is a new building.
+    if (item && item.block.district !== entry.district.id) { remove(item); item = null; }
+    if (!item) item = create(key, entry.district, !!entry.visitor);
+    if (item.node.classList.contains("gone")) item.node.classList.remove("gone");
+    clearTimeout(item.leaving);
+    item.leaving = 0;
+    item.data = entry;
+    if (entry.visitor) {
+      drawVisitor(item);
+      const n = entry.pids.size, name = entry.visitor.process;
+      setTag(item, "", n > 1 ? name + " ×" + n : name, name + (entry.visitor.repo ? " in " + entry.visitor.repo : ""));
+    } else {
+      const s = entry.service, floors = Math.min(8, s.pids.length);
+      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db");
+      setTag(item, String(s.port), s.process, s.port + " " + s.process);
+      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}`);
+    }
+  }
+  for (const [key, item] of items) {
+    if (want.has(key) || item.leaving) continue;
+    item.node.classList.add("gone");
+    item.leaving = setTimeout(() => remove(item), still.matches ? 0 : 650);
+  }
+  renderRoads(links);
+  const count = services.length;
+  setText($("status"), `${plural(count, "service")} · ${plural(links.size, "road")}`);
+  $("empty").hidden = count > 0;
+  if (selected) fillPanel();
+  if (first && count) { first = false; fit(); }
+}
+
+function remove(item) {
+  clearTimeout(item.leaving);
+  if (document.activeElement === item.node) stage.focus();
+  item.node.remove();
+  if (items.get(item.key) === item) items.delete(item.key);
+  item.block.slots[item.slot] = null;
+  if (item.block.slots.every(s => s === null)) {
+    blocks.delete(item.block.at);
+    for (const part of item.block.parts) {
+      part.classList.add("gone");
+      setTimeout(() => part.remove(), 500);
+    }
+  }
+}
+
+// Streets run between the lots; `lane` keeps roads on the same street apart.
+function route(a, b, lane) {
+  const sv = a.v + .5 + lane, su = b.u + .5 + lane;
+  return [[a.u, a.v], [a.u, sv], [su, sv], [su, b.v], [b.u, b.v]].map(([u, v]) => iso(u, v));
+}
+
+function hash(text) {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+  return h >>> 0;
+}
+
+function renderRoads(links) {
+  let budget = 160;
+  for (const [id, link] of links) {
+    const a = items.get(link.from), b = items.get(link.to);
+    const points = route(a, b, (hash(id) % 9 - 4) / 50);
+    const d = "M" + points.map(p => p.x.toFixed(1) + "," + p.y.toFixed(1)).join("L");
+    const level = Math.log2(link.connections + 1);
+    const count = Math.max(0, Math.min(budget, 6, Math.round(level)));
+    budget -= count;
+    let road = roads.get(id);
+    if (!road) {
+      road = { from: link.from, to: link.to, path: el("path", { class: "road" }, $("roads")), cars: [], d: "" };
+      roads.set(id, road);
+    }
+    road.path.style.strokeWidth = Math.min(10, 1 + level * 2) + "px";
+    if (road.d !== d || road.cars.length !== count) {
+      road.d = d;
+      road.path.setAttribute("d", d);
+      road.cars.forEach(car => car.remove());
+      road.cars = drive(points, count);
+    }
+  }
+  for (const [id, road] of roads) {
+    if (links.has(id)) continue;
+    road.path.remove();
+    road.cars.forEach(car => car.remove());
+    roads.delete(id);
+  }
+  mark();
+}
+
+// Cars that loop along the road from the client to the service.
+function drive(points, count) {
+  const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
+  const total = lengths.reduce((a, b) => a + b, 0) || 1;
+  let done = 0;
+  const frames = points.map((p, i) => {
+    if (i) done += lengths[i - 1];
+    return { transform: `translate(${p.x}px, ${p.y}px)`, offset: Math.min(1, done / total) };
+  });
+  const duration = total / 70 * 1000;
+  return Array.from({ length: count }, (_, i) => {
+    const car = el("div", { class: "car" }, $("cars"));
+    car.animate(frames, { duration, delay: -duration * i / count, iterations: Infinity });
+    return car;
+  });
+}
+
+function mark() {
+  stage.classList.toggle("picking", items.has(selected) && [...roads.values()].some(r => r.from === selected || r.to === selected));
+  for (const road of roads.values()) {
+    const on = road.from === selected || road.to === selected;
+    road.path.classList.toggle("on", on);
+    road.cars.forEach(car => car.classList.toggle("on", on));
+  }
+}
+
+let shown = "", last = null;
+function select(key) {
+  const before = items.get(selected);
+  if (before) before.node.classList.remove("selected");
+  selected = key;
+  shown = "";
+  last = items.get(key).data.service;
+  fillPanel();
+  panel.classList.remove("closed");
+  mark();
+  reveal(items.get(key));
+}
+
+function close() {
+  const item = items.get(selected);
+  const inside = panel.contains(document.activeElement);
+  if (item) item.node.classList.remove("selected");
+  selected = null;
+  panel.classList.add("closed");
+  mark();
+  if (inside) (item ? item.node : stage).focus();
+}
+
+function fillPanel() {
+  const item = items.get(selected);
+  const live = !!item && !item.leaving;
+  if (live) { last = item.data.service; item.node.classList.add("selected"); }
+  $("stopped").hidden = live;
+  const s = last, state = JSON.stringify(s);
+  if (state === shown) return;
+  shown = state;
+  setText($("p-port"), String(s.port));
+  setText($("p-name"), s.process);
+  const district = districtOf(s);
+  setText($("where"), district.kind === "repo" ? "Repo district: " + district.name : district.kind === "db" ? "Databases district" : "System district");
+  setText($("p-addr"), s.addresses.join(", "));
+  setText($("p-pids"), s.pids.join(", "));
+  setText($("p-up"), s.uptime || "unknown");
+  setText($("p-cwd"), s.cwd || "unknown");
+  setText($("p-repo"), s.repo || "none");
+  const rows = s.clients.map(c => {
+    const li = el("li");
+    const who = el("span", {}, li);
+    who.textContent = c.process + " (pid " + c.pid + ")" + (c.repo ? " from " + base(c.repo) : "");
+    who.title = c.repo;
+    el("em", {}, li).textContent = plural(c.connections, "connection");
+    return li;
+  });
+  if (!rows.length) {
+    const li = el("li");
+    li.textContent = "No open connections from this machine.";
+    rows.push(li);
+  }
+  $("p-clients").replaceChildren(...rows);
+}
+
+// ---- camera: only the reader moves it, apart from the first fit ----
+const cam = { x: 0, y: 0, s: 1 };
+function apply() {
+  world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.s})`;
+  stage.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+}
+function bounds(list) {
+  const box = { l: 1e9, t: 1e9, r: -1e9, b: -1e9 };
+  for (const block of list) {
+    const u = block.i * BLOCK, v = block.j * BLOCK;
+    box.l = Math.min(box.l, iso(u, v + 2).x);
+    box.r = Math.max(box.r, iso(u + 2, v).x);
+    box.t = Math.min(box.t, iso(u, v).y - 40);
+    box.b = Math.max(box.b, iso(u + 2, v + 2).y + 20);
+  }
+  return box;
+}
+function fit() {
+  if (!blocks.size) return;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const all = [...blocks.values()];
+  let box = bounds(all);
+  let s = Math.min((W - 32) / (box.r - box.l), (H - 32) / (box.b - box.t), 1.35);
+  if (s < .62) {
+    // Too big to read whole: stay legible and centre on the repos.
+    s = .62;
+    const repos = all.filter(b => b.i >= 0 && b.j >= 0);
+    if (repos.length) box = bounds(repos);
+  }
+  cam.s = s;
+  cam.x = W / 2 - (box.l + box.r) / 2 * s;
+  cam.y = H / 2 - (box.t + box.b) / 2 * s;
+  moved = false;
+  apply();
+}
+function zoom(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
+  const s = Math.max(.25, Math.min(2.5, cam.s * factor));
+  cam.x = x - (x - cam.x) * s / cam.s;
+  cam.y = y - (y - cam.y) * s / cam.s;
+  cam.s = s;
+  moved = true;
+  apply();
+}
+function pan(dx, dy) { cam.x += dx; cam.y += dy; moved = true; apply(); }
+// Moves just enough to bring a building out from under the edge or the panel.
+function reveal(item) {
+  const narrow = innerWidth <= 720, open = !panel.classList.contains("closed");
+  const right = stage.clientWidth - (open && !narrow ? 364 : 0);
+  const bottom = stage.clientHeight * (open && narrow ? .4 : 1);
+  const at = iso(item.u, item.v);
+  const x = cam.x + at.x * cam.s, y = cam.y + at.y * cam.s;
+  const dx = x < 90 ? 90 - x : x > right - 90 ? right - 90 - x : 0;
+  const dy = y < 100 ? 100 - y : y > bottom - 50 ? bottom - 50 - y : 0;
+  if (dx || dy) pan(dx, dy);
+}
+
+let drag = null;
+stage.addEventListener("pointerdown", e => {
+  if (e.button || e.target.closest(".lot, #panel")) return;
+  drag = { x: e.clientX, y: e.clientY };
+  stage.setPointerCapture(e.pointerId);
+  stage.classList.add("dragging");
+});
+stage.addEventListener("pointermove", e => {
+  if (!drag) return;
+  pan(e.clientX - drag.x, e.clientY - drag.y);
+  drag = { x: e.clientX, y: e.clientY };
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  stage.addEventListener(type, () => { drag = null; stage.classList.remove("dragging"); });
+}
+stage.addEventListener("wheel", e => {
+  if (e.target.closest("#panel")) return;
+  e.preventDefault();
+  const rect = stage.getBoundingClientRect();
+  if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY / 100), e.clientX - rect.left, e.clientY - rect.top);
+  else pan(-e.deltaX, -e.deltaY);
+}, { passive: false });
+// The browser scrolls a clipped box to show what has focus; the camera does that instead.
+stage.addEventListener("scroll", () => stage.scrollTo(0, 0));
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") return close();
+  if (e.metaKey || e.ctrlKey || e.altKey || panel.contains(e.target)) return;
+  const step = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
+  if (step) { e.preventDefault(); pan(...step); }
+  else if (e.key === "+" || e.key === "=") zoom(1.2);
+  else if (e.key === "-") zoom(1 / 1.2);
+});
+$("in").onclick = () => zoom(1.25);
+$("out").onclick = () => zoom(.8);
+$("fit").onclick = fit;
+$("close").onclick = close;
+function legend(open) {
+  $("legend").hidden = !open;
+  $("key").setAttribute("aria-expanded", open);
+}
+$("key").onclick = () => legend($("legend").hidden);
+if (innerWidth <= 720) legend(false);
+addEventListener("resize", () => { if (!moved) fit(); });
+
+// ---- polling: one request at a time, none while hidden ----
+let timer = 0, busy = false;
+async function poll() {
+  clearTimeout(timer);
+  if (busy || document.hidden) return;
+  busy = true;
+  try {
+    const reply = await fetch("/api/services", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!reply.ok) throw Object.assign(new Error("status " + reply.status), { answered: true });
+    const services = await reply.json();
+    document.body.classList.remove("down");
+    render(services);
+  } catch (error) {
+    console.warn("port-city:", error.message);
+    document.body.classList.add("down");
+    setText($("status"), error.answered ? "Not updating" : "Not connected");
+    setText($("banner"), (error.answered ? "port-city could not read the services." : "Lost contact with port-city.") + " This is the last picture; retrying.");
+  }
+  busy = false;
+  timer = setTimeout(poll, 2000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); else clearTimeout(timer); });
+poll();
+</script>
+</body>
+</html>
+"##

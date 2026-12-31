@@ -1,32 +1,55 @@
 namespace port_city
 
-const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n"
+const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n       port-city serve [--port N] [--no-open]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n\nserve draws the services as a city on a web page, on 127.0.0.1 only:\n  --port N   port for the page (default 7717)\n  --no-open  print the address without opening a browser\n"
 
 /// What the command line asked for.
 @derive(Copy)
 pub struct Options {
+    /// The port to show, or with `serve` the port to listen on.
     pub port: Option<u64>
+    pub serve: bool
+    pub no_open: bool
     pub json: bool
     pub help: bool
 }
 
 /// Reads the arguments; the error is a message for the user.
 pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
-    let opts = Options { port: .None, json: false, help: false }
-    for a in args {
-        if a == "--json" {
-            opts.json = true
+    let opts = Options { port: .None, serve: false, no_open: false, json: false, help: false }
+    let port_next = false
+    for i in 0..args.len() {
+        let a = args[i].clone()
+        if port_next {
+            opts.port = .Some(parse_port(a)?)
+            port_next = false
         } else if a == "--help" || a == "-h" {
             opts.help = true
+        } else if i == 0 && a == "serve" {
+            opts.serve = true
+        } else if opts.serve && a == "--port" {
+            port_next = true
+        } else if opts.serve && a == "--no-open" {
+            opts.no_open = true
+        } else if !opts.serve && a == "--json" {
+            opts.json = true
+        } else if !opts.serve {
+            opts.port = .Some(parse_port(a)?)
         } else {
-            let n = std.num.parse_u64(a) ?? 0
-            if n == 0 || n > 65535 {
-                return .Err("not a port or a known option: $a")
-            }
-            opts.port = .Some(n)
+            return .Err("not an option of serve: $a")
         }
     }
+    if port_next {
+        return .Err("--port needs a number")
+    }
     .Ok(opts)
+}
+
+fn parse_port(a: str) -> Result<u64, str> {
+    let n = std.num.parse_u64(a) ?? 0
+    if n == 0 || n > 65535 {
+        return .Err("not a port or a known option: $a")
+    }
+    .Ok(n)
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -41,6 +64,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if opts.help {
             std.sys.Stdio.write_out(USAGE)?
             return 0
+        }
+        if opts.serve {
+            provide { std.tasks.PoolTasks } {
+                return serve(opts.port ?? DEFAULT_PORT, !opts.no_open)?
+            }
         }
         let services = survey()?
         if opts.port is .Some(p) {

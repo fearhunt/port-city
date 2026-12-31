@@ -1,3 +1,5 @@
+<img src="icon.svg" alt="" width="96">
+
 # Port City
 
 See what is listening on your machine, who is using it, and which repo it runs from.
@@ -11,8 +13,8 @@ PORT  PROCESS                PID      UPTIME       ADDRESS           USED BY    
 8000  Python                 5120     01:15:40     127.0.0.1         node (web-shop)        /code/api
 ```
 
-The plan is to turn this list into a living map of your machine: services are buildings,
-traffic is roads and crashes are fires. For now it is a plain list.
+`port-city serve` draws the same data as a city in your browser: services are buildings and
+open connections are roads. The plan is for it to show crashes too, as fires.
 
 ## Requirements
 
@@ -39,6 +41,7 @@ not on your `PATH`, the script prints the line to add. Then run `port-city` from
 
 ```
 port-city [PORT] [--json]
+port-city serve [--port N] [--no-open]
 ```
 
 | Command | Result |
@@ -46,15 +49,43 @@ port-city [PORT] [--json]
 | `port-city` | Lists every listening TCP port |
 | `port-city 3000` | Shows only port 3000 |
 | `port-city --json` | Prints JSON instead of a table |
+| `port-city serve` | Serves the city view and opens it in your browser |
 | `port-city --help` | Prints the usage |
 
-Exit codes: `0` on success, `1` if nothing is listening on the port you asked for, and `2`
-for a bad argument.
+Exit codes: `0` on success, `1` if nothing is listening on the port you asked for or `serve`
+cannot start, and `2` for a bad argument.
+
+## City view
+
+`port-city serve` runs until you press Ctrl-C. It listens on `http://127.0.0.1:7717/`;
+`--port N` picks another port, and `--no-open` leaves the browser alone.
+
+- **Districts** are one per repo, one for databases (by process name), and one for the
+  system: everything else without a repo. Clients that are not services and run outside a
+  repo stand in a visitors district.
+- **Buildings** are services. Each floor is one process sharing the port, up to 8. Lit
+  windows are open connections, until all are lit.
+- **Roads** join a client to a service it has open connections to. Wider means more
+  connections; the moving dots are decoration, not a measure of traffic.
+- **Click a building**, or focus it and press Enter, for its details.
+
+The page asks for new data every 2 seconds while its tab is visible. Drag or use the arrow
+keys to move; pinch on a trackpad or use `+` and `-` to zoom. Port City is itself a service, so it
+appears in its own city.
 
 ## How it works
 
 Port City reads `lsof` for listening ports and working directories, and `ps` for process
-names and uptimes. It only reads: it changes nothing and makes no network requests.
+names and uptimes. It only reads: it changes nothing and sends nothing off your machine.
+Only `serve` uses the network, and only on loopback:
+
+- It listens on `127.0.0.1`, never on other interfaces.
+- It answers `GET /` and `GET /api/services` (the same JSON as `--json`), and nothing else.
+- It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
+  no CORS headers, so other web pages cannot read your data.
+- The page loads nothing from elsewhere.
+
+There is no password: other programs and users on the same machine can read it while it runs.
 
 - **Repo** is the nearest directory with a `.git`, at or above the process's working
   directory. Homebrew's own checkout is ignored, so the services it installs show `-`.
@@ -69,7 +100,7 @@ names and uptimes. It only reads: it changes nothing and makes no network reques
 
 - [x] Ports, owners and repos
 - [x] Connections between services
-- [ ] The city view
+- [x] The city view
 - [ ] Crash detection
 - [ ] Logs and restart for each service
 - [ ] Windows
@@ -88,6 +119,9 @@ blood test
 | `services.blood` | Finds services and parses `lsof` and `ps` |
 | `roads.blood` | Matches open connections to services |
 | `table.blood` | Table output |
+| `server.blood` | The local web server behind `serve` |
+| `page.blood` | The city view: one HTML page, held in a string |
+| `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |
 | `install.sh` | Builds and installs the command |
 | `*_tests.blood` | Tests |
 
