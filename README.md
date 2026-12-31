@@ -6,11 +6,11 @@ See what is listening on your machine, who is using it, and which repo it runs f
 
 ```
 $ port-city
-PORT  PROCESS                PID      UPTIME       ADDRESS           USED BY                REPO
-80    nginx: worker process  563 +3   05-04:47:43  127.0.0.1         -                      -
-3000  node                   4878     12:08        *                 -                      /code/web-shop
-5432  postgres               865      05-04:47:35  [::1], 127.0.0.1  node (web-shop), psql  -
-8000  Python                 5120     01:15:40     127.0.0.1         node (web-shop)        /code/api
+PORT  PROCESS                PID     UPTIME       CPU  MEMORY  ADDRESS           USED BY                REPO
+80    nginx: worker process  563 +3  05-04:47:43  0%   4 MB    127.0.0.1         -                      -
+3000  node                   4878    12:08        34%  212 MB  *                 -                      /code/web-shop
+5432  postgres               865     05-04:47:35  1%   38 MB   [::1], 127.0.0.1  node (web-shop), psql  -
+8000  Python                 5120    01:15:40     2%   64 MB   127.0.0.1         node (web-shop)        /code/api
 ```
 
 `port-city serve` draws the same data as a city in your browser: services are buildings,
@@ -71,6 +71,9 @@ or `service` fails, and `2` for a bad argument.
   windows are open connections, until all are lit.
 - **Roads** join a client to a service it has open connections to. Wider means more
   connections; the moving dots are decoration, not a measure of traffic.
+- **Glow** is CPU in use. The label shows the number from 10% up.
+- **An antenna** marks a service that accepts connections from other devices, not just this
+  one.
 - **Fires** are services that crashed. A fire burns for a day, until something listens on the
   port again, or until you put it out from the building's details.
 - **Click a building**, or focus it and press Enter, for its details.
@@ -106,7 +109,7 @@ logs errors to `~/Library/Logs/port-city.log`. `port-city serve` then just opens
 ## How it works
 
 Port City reads `lsof` for listening ports and working directories, and `ps` for process
-names and uptimes. It sends nothing off your machine, and writes no files except the
+names, uptimes, CPU and memory. It sends nothing off your machine, and writes no files except the
 launchd job you ask for with `service install` and its log.
 Only `serve` uses the network, and only on loopback:
 
@@ -122,6 +125,11 @@ There is no password: other programs and users on the same machine can read it w
 - **Repo** is the nearest directory with a `.git`, at or above the process's working
   directory. Homebrew's own checkout is ignored, so the services it installs show `-`.
 - **`563 +3`** means pid 563 and three more processes with the same name share the port.
+- **CPU and memory** are what `ps` reports for the processes that listen on the port, added up.
+  100% is one core, averaged over up to a minute. Memory that processes share counts for each,
+  and helper processes that do not listen themselves are left out.
+- **Address** `*` means every network interface: other devices can connect, unless a firewall
+  stops them. `--json` says so as `network`.
 - **Used by** lists the processes on this machine with an open TCP connection to the service
   at that moment, and the repo each runs from. Unix sockets, which local database clients
   often use, are not seen. `--json` adds pids and connection counts.
@@ -136,11 +144,11 @@ Done:
 - [x] Connections between services
 - [x] The city view
 - [x] Crash detection
+- [x] Live metrics: CPU and memory for each service
+- [x] Network marker: which services accept connections from other devices
 
 Next, in this order:
 
-- [ ] Live metrics: CPU and memory for each service
-- [ ] Network marker: show which services accept connections from other devices
 - [ ] Crash notifications
 - [ ] Linux
 - [ ] Ready-made downloads, so that installing does not need Blood

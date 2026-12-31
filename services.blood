@@ -6,11 +6,17 @@ pub struct Service {
     pub port: u64
     /// Every address it listens on, such as `127.0.0.1` or `*`.
     pub addresses: Vec<str>
+    /// Whether any address accepts connections from other devices. A firewall may still not.
+    pub network: bool
     pub process: str
     /// Lowest first; more than one when workers share the socket.
     pub pids: Vec<u64>
     /// Time since start as `ps` prints it, `[[dd-]hh:]mm:ss`.
     pub uptime: str
+    /// Recent use of all its processes together, where 100 is one core.
+    pub cpu: f64
+    /// Resident memory of all its processes together. Memory they share counts for each.
+    pub memory_kb: u64
     pub cwd: str
     /// Root of the git checkout holding `cwd`, or empty.
     pub repo: str
@@ -21,6 +27,8 @@ pub struct Service {
 /// What `ps` knows about a process.
 pub struct Proc {
     pub uptime: str
+    pub cpu: f64
+    pub memory_kb: u64
     pub name: str
 }
 
@@ -34,19 +42,27 @@ pub fn survey() -> Vec<Service> needs { std.sys.Process, std.sys.Fs } fails { st
     connect(mut services, parse_links(sockets))
     let ids: Vec<str> = []
     for s in services {
-        ids.push("${s.pids[0]}")
+        for pid in s.pids {
+            ids.push("$pid")
+        }
         for c in s.clients {
             ids.push("${c.pid}")
         }
     }
     let pids = std.text.join(ids, ",")
-    let procs = parse_ps(capture("ps", ["-o", "pid=,etime=,comm=", "-p", pids.clone()])?)
+    let procs = parse_ps(capture("ps", ["-o", "pid=,etime=,%cpu=,rss=,comm=", "-p", pids.clone()])?)
     let cwds = parse_cwds(capture("lsof", ["-a", "-p", pids, "-d", "cwd", "-Fpn"])?)
     for s in mut services {
         let pid = s.pids[0]
         if procs.get_view(pid) is .Some(p) {
             s.process = p.name.clone()
             s.uptime = p.uptime.clone()
+        }
+        for each in s.pids {
+            if procs.get_view(each) is .Some(p) {
+                s.cpu += p.cpu
+                s.memory_kb += p.memory_kb
+            }
         }
         if cwds.get_view(pid) is .Some(dir) {
             s.cwd = dir.to_owned()
@@ -95,9 +111,24 @@ pub fn parse_listeners(out: str) -> Vec<Service> {
     }
     for s in mut services {
         s.pids.sort()
+        s.network = beyond_loopback(s.addresses)
     }
     std.sort.sort_by_key(mut services) { s => s.port }
     services
+}
+
+fn beyond_loopback(hosts: Vec<str>) -> bool {
+    for host in hosts {
+        if !is_loopback(host) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether an address `lsof` printed can only be reached from this machine.
+pub fn is_loopback(host: str) -> bool {
+    host.starts_with("127.") || host == "[::1]" || host.starts_with("[::ffff:127.")
 }
 
 fn add_listener(mut services: Vec<Service>, port: u64, host: str, name: str, pid: u64) {
@@ -115,9 +146,12 @@ fn add_listener(mut services: Vec<Service>, port: u64, host: str, name: str, pid
     services.push(Service {
         port: port
         addresses: [host.clone()]
+        network: false
         process: name.clone()
         pids: [pid]
         uptime: ""
+        cpu: 0.0
+        memory_kb: 0
         cwd: ""
         repo: ""
         clients: []
@@ -143,19 +177,28 @@ pub fn split_address(s: str) -> Option<Address> {
     .Some(Address { host: s[0..s.len() - tail.len() - 1].clone(), port: port })
 }
 
-/// Reads `ps -o pid=,etime=,comm=`. `comm` is a path that may contain spaces.
+/// Reads `ps -o pid=,etime=,%cpu=,rss=,comm=`. `comm` is a path that may contain spaces.
 pub fn parse_ps(out: str) -> Map<u64, Proc> {
     let procs: Map<u64, Proc> = Map.new()
     for line in out.lines() {
-        let row = line.trim()
-        let a = row.find(" ") ?? row.len()
-        let rest = row[a..row.len()].trim()
-        let b = rest.find(" ") ?? rest.len()
-        let parts = rest[b..rest.len()].trim().split("/")
-        let pid = std.num.parse_u64(row[0..a]) ?? 0
+        let fields: Vec<str> = []
+        let rest = line.trim().clone()
+        for _ in 0..4 {
+            let end = rest.find(" ") ?? rest.len()
+            fields.push(rest[0..end].clone())
+            rest = rest[end..rest.len()].trim().clone()
+        }
+        let parts = rest.split("/")
+        let pid = std.num.parse_u64(fields[0]) ?? 0
         let name = parts[parts.len() - 1].clone()
         if pid != 0 && !name.is_empty() {
-            procs.insert(pid, Proc { uptime: rest[0..b].clone(), name: name })
+            procs.insert(pid, Proc {
+                uptime: fields[1].clone()
+                // Some languages write a decimal comma.
+                cpu: std.num.parse_f64(fields[2].replace(",", ".")) ?? 0.0
+                memory_kb: std.num.parse_u64(fields[3]) ?? 0
+                name: name
+            })
         }
     }
     procs

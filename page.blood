@@ -98,10 +98,16 @@ button.lot:hover svg { transform: translateY(-5px); }
 #crash { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 6px; }
 #crash p { margin: 0 0 8px; }
 #crash[hidden], #fires[hidden] { display: none; }
+.glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
+.lot.burning .glow { opacity: 0; }
+.mast { stroke: var(--ink); stroke-width: 2; }
+.wave { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
+.tag i { font-style: normal; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.lot.selected .tag i { color: inherit; }
 .lot .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
 .lot.selected .halo { opacity: 1; }
 .lot:focus-visible .halo { opacity: 1; stroke-dasharray: none; stroke-width: 4; }
-.tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 134px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
+.tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 160px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
 .tag b { font: 700 12px/1.45 ui-monospace, Menlo, monospace; }
 .tag span { overflow: hidden; text-overflow: ellipsis; }
 .lot.selected .tag { background: var(--ink); color: var(--card); border-color: var(--ink); }
@@ -166,8 +172,11 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <p id="stopped" hidden>Stopped listening. These are its last details.</p>
     <dl>
       <dt>Addresses</dt><dd id="p-addr"></dd>
+      <dt>Reachable</dt><dd id="p-net"></dd>
       <dt>Process ids</dt><dd id="p-pids"></dd>
       <dt>Uptime</dt><dd id="p-up"></dd>
+      <dt>CPU</dt><dd id="p-cpu"></dd>
+      <dt>Memory</dt><dd id="p-mem"></dd>
       <dt>Directory</dt><dd id="p-cwd"></dd>
       <dt>Repo</dt><dd id="p-repo"></dd>
     </dl>
@@ -179,6 +188,8 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <p><strong>Building</strong>: a service. Each floor is one process sharing the port (8 at most).</p>
     <p><strong>Lit windows</strong>: open connections from this machine, one each until all are lit.</p>
     <p><strong>Road</strong>: open connections between two. Wider and busier means more.</p>
+    <p><strong>Glow</strong>: CPU in use. The number shows from 10%, where 100% is one core.</p>
+    <p><strong>Antenna</strong>: accepts connections from other devices, unless a firewall stops them.</p>
     <p><strong>Fire</strong>: a service that crashed. It burns until its port is used again or you put it out.</p>
     <p><strong>Small marker</strong>: a client that is not a service.</p>
 </footer>
@@ -312,13 +323,14 @@ function face(svg, cls, points) {
   return el("polygon", { class: cls, points: points.map(p => p.join(",")).join(" ") }, svg);
 }
 
-function drawBuilding(item, floors, lights, tank, burning) {
-  const shape = [floors, lights, tank, burning].join();
+function drawBuilding(item, floors, lights, tank, burning, network) {
+  const shape = [floors, lights, tank, burning, network].join();
   if (item.shape === shape) return;
   item.shape = shape;
   const svg = item.svg, h = 14 + floors * 8;
   svg.replaceChildren();
   el("ellipse", { class: "halo", cx: 0, cy: 0, rx: 54, ry: 28 }, svg);
+  el("ellipse", { class: "glow", cx: 0, cy: 2, rx: 50, ry: 27 }, svg);
   let lit = lights;
   const windowClass = () => lit-- > 0 ? "w lit" : "w";
   if (tank) {
@@ -331,6 +343,7 @@ function drawBuilding(item, floors, lights, tank, burning) {
     }
     el("ellipse", { class: "t edge", cx: 0, cy: -h, rx: 34, ry: 17 }, svg);
     if (burning) drawFire(svg, h);
+    else if (network) drawAntenna(svg, h);
     return;
   }
   face(svg, "l edge", [[-32, 0], [0, 16], [0, 16 - h], [-32, -h]]);
@@ -345,6 +358,15 @@ function drawBuilding(item, floors, lights, tank, burning) {
     }
   }
   if (burning) drawFire(svg, h);
+  else if (network) drawAntenna(svg, h);
+}
+
+function drawAntenna(svg, h) {
+  el("path", { class: "mast", d: `M0,${-h} V${-h - 17}` }, svg);
+  for (const r of [6, 11]) {
+    const y = -h - 17, d = r * .7;
+    el("path", { class: "wave", d: `M${-d},${y - d} A${r},${r} 0 0 0 ${-d},${y + d} M${d},${y - d} A${r},${r} 0 0 1 ${d},${y + d}` }, svg);
+  }
 }
 
 // Flames on a roof at height `h`.
@@ -366,9 +388,11 @@ function drawVisitor(item) {
   el("ellipse", { class: "t edge", cx: 0, cy: -22, rx: 8, ry: 8 }, item.svg);
 }
 
-function setTag(item, strong, text, title) {
-  if (!item.tag.firstChild) { el("b", {}, item.tag); el("span", {}, item.tag); }
-  const [b, span] = item.tag.children;
+function setTag(item, strong, text, title, extra = "") {
+  if (!item.tag.firstChild) { el("b", {}, item.tag); el("span", {}, item.tag); el("i", {}, item.tag); }
+  const [b, span, i] = item.tag.children;
+  i.hidden = !extra;
+  setText(i, extra);
   b.hidden = !strong;
   setText(b, strong);
   setText(span, text);
@@ -438,10 +462,11 @@ function render(city) {
       setTag(item, "", n > 1 ? name + " ×" + n : name, name + (entry.visitor.repo ? " in " + entry.visitor.repo : ""));
     } else {
       const s = entry.service, floors = Math.min(8, s.pids.length);
-      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db", !!entry.fire);
+      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db", !!entry.fire, s.network);
+      item.node.style.setProperty("--heat", s.cpu < 5 ? 0 : Math.min(1, .25 + s.cpu / 130).toFixed(2));
       item.node.classList.toggle("burning", !!entry.fire);
-      setTag(item, String(s.port), s.process, s.port + " " + s.process);
-      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.fire ? "crashed: " + entry.fire.reason + ", " : ""}${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}`);
+      setTag(item, String(s.port), s.process, s.port + " " + s.process, !entry.fire && s.cpu >= 10 ? Math.round(s.cpu) + "%" : "");
+      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.fire ? "crashed: " + entry.fire.reason + ", " : ""}${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}${s.network ? ", reachable from other devices" : ""}`);
     }
   }
   for (const [key, item] of items) {
@@ -587,6 +612,9 @@ function fillPanel() {
   setText($("p-addr"), s.addresses.join(", "));
   setText($("p-pids"), s.pids.join(", "));
   setText($("p-up"), s.uptime || "unknown");
+  setText($("p-net"), s.network ? "from other devices too, unless a firewall stops them" : "only from this machine");
+  setText($("p-cpu"), s.cpu.toFixed(1) + "% of one core");
+  setText($("p-mem"), s.memory_kb < 1024 ? s.memory_kb + " KB" : s.memory_kb < 1048576 ? Math.round(s.memory_kb / 1024) + " MB" : (s.memory_kb / 1048576).toFixed(1) + " GB");
   setText($("p-cwd"), s.cwd || "unknown");
   setText($("p-repo"), s.repo || "none");
   const rows = s.clients.map(c => {

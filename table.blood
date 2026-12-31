@@ -2,7 +2,7 @@ namespace port_city
 
 /// The services as an aligned table with a header.
 pub fn render(services: Vec<Service>) -> str {
-    let rows: Vec<Vec<str>> = [["PORT", "PROCESS", "PID", "UPTIME", "ADDRESS", "USED BY", "REPO"]]
+    let rows: Vec<Vec<str>> = [["PORT", "PROCESS", "PID", "UPTIME", "CPU", "MEMORY", "ADDRESS", "USED BY", "REPO"]]
     for s in services {
         let pid = "${s.pids[0]}"
         if s.pids.len() > 1 {
@@ -13,12 +13,14 @@ pub fn render(services: Vec<Service>) -> str {
             s.process.clone(),
             pid,
             or_dash(s.uptime),
+            "${(s.cpu + 0.5).to_u64()}%",
+            megabytes(s.memory_kb),
             std.text.join(s.addresses, ", "),
             or_dash(used_by(s.clients)),
             or_dash(s.repo),
         ])
     }
-    let widths: Vec<u64> = Vec.filled(7, 0)
+    let widths: Vec<u64> = Vec.filled(rows[0].len(), 0)
     for row in rows {
         for i in 0..row.len() {
             widths[i] = std.num.max(widths[i], width(row[i]))
@@ -37,6 +39,10 @@ pub fn render(services: Vec<Service>) -> str {
         out.push("\n")
     }
     out
+}
+
+fn megabytes(kb: u64) -> str {
+    if kb < 1024 { "$kb KB" } else { "${kb / 1024} MB" }
 }
 
 /// Client names with their repo's directory, such as `node (web-shop) x2` for two processes.

@@ -24,11 +24,13 @@ test "addresses without a port are skipped" {
 }
 
 test "ps names keep spaces and lose their directory" {
-    let procs = parse_ps("  563 05-04:03:02 nginx\n4242    01:02 /Applications/My App.app/MacOS/App Helper\n")
+    let procs = parse_ps("  563 05-04:03:02   0.0   1200 nginx\n4242    01:02  12,5 204800 /Applications/My App.app/MacOS/App Helper\n")
     assert procs.len() == 2
     let app = procs.get(4242)?
     assert app.name == "App Helper"
     assert app.uptime == "01:02"
+    assert app.cpu == 12.5
+    assert app.memory_kb == 204800
 }
 
 test "working directories by pid" {
@@ -52,7 +54,7 @@ test "repo is the nearest parent with .git, but never homebrew" {
 
 test "table columns line up" {
     let services = parse_listeners("p7\ncnode\nn*:3000\np8\ncnode\nn*:3000\n")
-    assert render(services) == "PORT  PROCESS  PID   UPTIME  ADDRESS  USED BY  REPO\n3000  node     7 +1  -       *        -        -\n"
+    assert render(services) == "PORT  PROCESS  PID   UPTIME  CPU  MEMORY  ADDRESS  USED BY  REPO\n3000  node     7 +1  -       0%   0 KB    *        -        -\n"
 }
 
 test "arguments" {
@@ -96,4 +98,11 @@ test "launchd job escapes paths" {
     assert job.starts_with("<?xml")
     assert job.contains("<string>/code/a &amp; b/port-city</string>")
     assert job.contains("<string>7717</string>")
+}
+
+test "open to other devices unless every address is loopback" {
+    let got = parse_listeners("p1\nca\nn127.0.0.1:80\nn[::1]:80\np2\ncb\nn127.0.0.1:81\nn*:81\np3\ncc\nn192.168.1.5:82\n")
+    assert !got[0].network
+    assert got[1].network
+    assert got[2].network
 }
