@@ -41,8 +41,8 @@ not on your `PATH`, the script prints the line to add. Then run `port-city` from
 
 ```
 port-city [PORT] [--json]
-port-city serve [--port N] [--no-open]
-port-city service install [--port N]
+port-city serve [--port N] [--no-open] [--notify]
+port-city service install [--port N] [--no-notify]
 port-city service uninstall
 ```
 
@@ -62,7 +62,8 @@ or `service` fails, and `2` for a bad argument.
 ## City view
 
 `port-city serve` runs until you press Ctrl-C. It listens on `http://127.0.0.1:7717/`;
-`--port N` picks another port, and `--no-open` leaves the browser alone.
+`--port N` picks another port, `--no-open` leaves the browser alone, and `--notify` shows a
+notification when a service crashes.
 
 - **Districts** are one per repo, one for databases (by process name), and one for the
   system: everything else without a repo. Clients that are not services and run outside a
@@ -96,7 +97,7 @@ one that starts and crashes in between. If several processes share a port, there
 while one of them still serves it. Crashes of other users' processes are not seen, and fires
 are forgotten when `serve` stops.
 
-To catch crashes while no page is open, run it in the background:
+To catch crashes while no page is open, and be notified of them, run it in the background:
 
 ```sh
 port-city service install
@@ -105,6 +106,13 @@ port-city service install
 This adds a launchd job for your user only, in
 `~/Library/LaunchAgents/local.port-city.plist`. It starts now and whenever you log in, and
 logs errors to `~/Library/Logs/port-city.log`. `port-city serve` then just opens the page.
+
+You get one notification per crash, such as "web-shop on port 3000 crashed", if the service is
+still down after a few seconds. More crashes on the same port within 10 minutes are not
+announced again, nor are crashes on ports from 49152 up outside a repo, which are mostly apps'
+own helper processes. They still burn in the city. macOS lists these notifications under
+Script Editor, and that is where to allow or silence them. `--no-notify` turns them off: run
+`service install` again to change it.
 
 ## How it works
 
@@ -146,10 +154,10 @@ Done:
 - [x] Crash detection
 - [x] Live metrics: CPU and memory for each service
 - [x] Network marker: which services accept connections from other devices
+- [x] Crash notifications
 
 Next, in this order:
 
-- [ ] Crash notifications
 - [ ] Linux
 - [ ] Ready-made downloads, so that installing does not need Blood
 - [ ] Forgotten servers: show those that have been up for days with nobody connected
@@ -177,6 +185,7 @@ blood test
 | `table.blood` | Table output |
 | `server.blood` | The local web server behind `serve` |
 | `fires.blood` | Watches how services end, and keeps the fires |
+| `alerts.blood` | Decides which crashes to announce, and shows the notification |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |

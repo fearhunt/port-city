@@ -1,0 +1,84 @@
+namespace port_city
+
+/// How long a service must stay down before it is worth an alert; restarts are often quicker.
+const SETTLE_MS: i64 = 3000
+
+/// After a crash on a port, further ones this soon after are not announced again.
+const QUIET_MS: i64 = 600000
+
+/// First port macOS hands out to programs that do not choose one.
+const FIRST_RANDOM_PORT: u64 = 49152
+
+pub struct Alert {
+    pub title: str
+    pub body: str
+}
+
+/// The fires to announce now, each only once. `told` holds when each port last had one.
+pub fn due(mut told: Map<u64, i64>, fires: Vec<Fire>, now: i64) -> Vec<Fire> {
+    let out: Vec<Fire> = []
+    for f in fires {
+        let port = f.service.port
+        // Without a repo, a random port is most likely some app's helper process.
+        if now - f.at < SETTLE_MS || (f.service.repo.is_empty() && port >= FIRST_RANDOM_PORT) {
+            continue
+        }
+        let last = told.lookup(port)
+        if last is .Some(at) && at >= f.at {
+            continue
+        }
+        let quiet = if last is .Some(at) { f.at - at < QUIET_MS } else { false }
+        told.insert(port, now)
+        if !quiet {
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+/// Whether a fire is too fresh to announce yet.
+pub fn settling(fires: Vec<Fire>, now: i64) -> bool {
+    for f in fires {
+        if now - f.at < SETTLE_MS {
+            return true
+        }
+    }
+    false
+}
+
+/// One alert for all of `fires`: a process may take several ports down with it.
+pub fn alert(fires: Vec<Fire>) -> Option<Alert> {
+    if fires.is_empty() {
+        return .None
+    }
+    let names: Vec<str> = []
+    for f in fires {
+        names.push("${called(f.service)} on port ${f.service.port}")
+    }
+    if fires.len() == 1 {
+        let f = fires[0].clone()
+        return .Some(Alert { title: "${names[0]} crashed", body: "${f.service.process}: ${f.reason}" })
+    }
+    .Some(Alert { title: "${fires.len()} services crashed", body: std.text.join(names, ", ") })
+}
+
+/// The repo's directory name, or the process when there is no repo.
+fn called(s: Service) -> str {
+    let parts = s.repo.split("/")
+    if s.repo.is_empty() { s.process.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// Shows a macOS notification. The text goes in as arguments, never as script.
+pub fn notify(a: Alert) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("osascript")
+    cmd.args = [
+        "-e", "on run argv",
+        "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+        "-e", "end run",
+        "--", a.title.clone(), a.body.clone(),
+    ]
+    match try std.sys.Process.run_status(cmd) {
+        .Ok(out) => out.status == (std.sys.Exit.Code { code: 0 })
+        .Err(_) => false
+    }
+}

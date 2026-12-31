@@ -94,7 +94,9 @@ test "service arguments" {
 }
 
 test "launchd job escapes paths" {
-    let job = plist("/code/a & b/port-city", 7717, "/logs/x.log")
+    let job = plist("/code/a & b/port-city", 7717, true, "/logs/x.log")
+    assert job.contains("<string>--notify</string>")
+    assert !plist("/bin/port-city", 7717, false, "/logs/x.log").contains("--notify")
     assert job.starts_with("<?xml")
     assert job.contains("<string>/code/a &amp; b/port-city</string>")
     assert job.contains("<string>7717</string>")
@@ -105,4 +107,12 @@ test "open to other devices unless every address is loopback" {
     assert !got[0].network
     assert got[1].network
     assert got[2].network
+}
+
+test "alerts are on in the background, off in the terminal" {
+    assert parse_args(["service", "install"]) is .Ok(a) && a.alerts
+    assert parse_args(["service", "install", "--no-notify"]) is .Ok(b) && !b.alerts
+    assert parse_args(["serve"]) is .Ok(c) && !c.alerts
+    assert parse_args(["serve", "--notify"]) is .Ok(d) && d.alerts
+    assert parse_args(["serve", "--no-notify"]).is_err()
 }

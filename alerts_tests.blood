@@ -1,0 +1,38 @@
+namespace port_city
+
+fn fire(port: u64, repo: str, at: i64) -> Fire {
+    let services = parse_listeners("p1\ncnode\nn*:$port\n")
+    services[0].repo = repo.clone()
+    Fire { service: services[0].clone(), reason: "exited with code 1", at: at }
+}
+
+test "announced once, after it has settled" {
+    let told: Map<u64, i64> = Map.new()
+    let fires: Vec<Fire> = [fire(3000, "/code/web-shop", 1000)]
+    assert due(mut told, fires, 1500).is_empty()
+    assert settling(fires, 1500)
+    assert due(mut told, fires, 5000).len() == 1
+    assert !settling(fires, 5000)
+    assert due(mut told, fires, 7000).is_empty()
+}
+
+test "a crash loop is announced once until it has been quiet" {
+    let told: Map<u64, i64> = Map.new()
+    assert due(mut told, [fire(3000, "/code/web-shop", 0)], 5000).len() == 1
+    assert due(mut told, [fire(3000, "/code/web-shop", 60000)], 65000).is_empty()
+    assert due(mut told, [fire(3000, "/code/web-shop", 65000 + QUIET_MS)], 70000 + QUIET_MS).len() == 1
+}
+
+test "helpers on random ports are left out, repos are not" {
+    let told: Map<u64, i64> = Map.new()
+    let fires: Vec<Fire> = [fire(60251, "", 0), fire(60252, "/code/api", 0), fire(5432, "", 0)]
+    assert due(mut told, fires, 5000).len() == 2
+}
+
+test "alert text" {
+    assert alert([]).is_none()
+    let one = alert([fire(3000, "/code/web-shop", 0)])
+    assert one is .Some(a) && a.title == "web-shop on port 3000 crashed" && a.body == "node: exited with code 1"
+    let two = alert([fire(3000, "/code/web-shop", 0), fire(8000, "", 0)])
+    assert two is .Some(b) && b.title == "2 services crashed" && b.body == "web-shop on port 3000, node on port 8000"
+}

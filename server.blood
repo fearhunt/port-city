@@ -69,9 +69,10 @@ pub fn route(head: str, port: u64) -> Route {
 
 /// Serves the city on 127.0.0.1 until the process is stopped. Returns only if it cannot
 /// start or another port-city already serves it, with the exit code.
-pub fn serve(port: u64, open: bool) -> u8
+pub fn serve(opts: Options) -> u8
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks }
 fails { std.sys.IoError } {
+    let port = opts.port ?? DEFAULT_PORT
     let url = "http://127.0.0.1:$port/"
     let addr = std.sys.SocketAddr.localhost(port.to_u16())
     // Ask first: with `reuse_addr`, macOS lets us bind 127.0.0.1 beside another program's
@@ -80,7 +81,7 @@ fails { std.sys.IoError } {
         .Nobody => ()
         .PortCity => {
             std.sys.Stdio.write_out("Port City is already running at $url\n")?
-            if open {
+            if !opts.no_open {
                 open_browser(url)
             }
             return 0
@@ -108,11 +109,11 @@ fails { std.sys.IoError } {
         }
     }
     std.sys.Stdio.write_out("Port City is at $url (Ctrl-C to stop)\n")?
-    if open {
+    if !opts.no_open {
         open_browser(url)
     }
     let watch = std.sync.Mutex.new(new_watch(queue))
-    run_workers(listener, port, watch)
+    run_workers(listener, port, watch, opts.alerts)
     let _ = std.sync.Mutex.into_inner(move watch)
     1
 }
@@ -138,11 +139,11 @@ fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails 
 }
 
 /// Borrows the listener: forked tasks may share a borrow, not take the socket.
-fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
+fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, alerts: bool)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        workers.push_linear(fork { look_forever(watch) })
+        workers.push_linear(fork { look_forever(watch, alerts) })
         for _ in 0..WORKERS {
             workers.push_linear(fork { accept_forever(listener, port, watch) })
         }
@@ -151,12 +152,27 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 }
 
 /// Keeps the watch current between requests. A failed survey is tried again next time.
-fn look_forever(watch: std.sync.Mutex<Watch>)
+fn look_forever(watch: std.sync.Mutex<Watch>, alerts: bool)
 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
     let failing = false
+    let told: Map<u64, i64> = Map.new()
     while true {
+        let wait = LOOK_MS
         match try look_shared(watch) {
-            .Ok(_) => { failing = false }
+            .Ok(city) => {
+                failing = false
+                if alerts {
+                    let now = std.time.wall_ns() / 1000000
+                    if alert(due(mut told, city.fires, now)) is .Some(a) {
+                        if !notify(a) {
+                            std.sys.Stdio.eprintln("port-city: could not show a notification")
+                        }
+                    }
+                    if settling(city.fires, now) {
+                        wait = SETTLE_MS
+                    }
+                }
+            }
             .Err(e) => {
                 // Once per outage: in the background this goes to a log file.
                 if !failing {
@@ -165,7 +181,7 @@ needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Kqueue
                 failing = true
             }
         }
-        std.tasks.sleep(std.time.millis(LOOK_MS)) ?? ()
+        std.tasks.sleep(std.time.millis(wait)) ?? ()
     }
 }
 
