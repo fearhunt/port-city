@@ -18,7 +18,7 @@ open connections are roads and crashes are fires.
 
 ## Requirements
 
-- macOS on Apple silicon. Linux is planned.
+- macOS on Apple silicon. Linux and Windows are planned for later.
 - [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 16 or newer, to build it.
   Blood is pre-alpha, so other versions may not compile this code.
 
@@ -158,16 +158,17 @@ Done:
 
 Next, in this order:
 
-- [ ] Linux
-- [ ] Ready-made downloads, so that installing does not need Blood
 - [ ] Forgotten servers: show those that have been up for days with nobody connected
 - [ ] City history: what started, stopped and crashed today
 - [ ] Copy a service's folder and start command, to restart it yourself
 
-Maybe later:
+Later:
 
-- [ ] Logs and a restart button for each service
+- [ ] Logs for each service
+- [ ] A restart button for each service
+- [ ] Linux
 - [ ] Windows
+- [ ] Ready-made downloads, so that installing does not need Blood
 
 ## Development
 
