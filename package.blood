@@ -1,5 +1,5 @@
 Package {
-    name: "port_city"
+    name: "port-city"
     version: "0.1.0"
     entry: "port_city.main"
     ffi: Ffi { symbols: ["kqueue", "kevent64", "sysctl"] }
