@@ -50,7 +50,7 @@ The pictures show invented services.
 
 - macOS on Apple silicon. Linux and Windows are planned for later.
 - [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 16 or newer, to build it.
-  Blood is pre-alpha, so other versions may not compile this code.
+  The build downloads Blood's own `pty` package. Blood is pre-alpha, so other versions may not compile this code.
 
 ## Install
 
@@ -73,6 +73,7 @@ not on your `PATH`, the script prints the line to add. Then run `port-city` from
 ```
 port-city [PORT] [--json]
 port-city serve [--port N] [--no-open] [--notify]
+port-city run COMMAND [ARGS...]
 port-city service install [--port N] [--no-notify]
 port-city service uninstall
 ```
@@ -83,12 +84,13 @@ port-city service uninstall
 | `port-city 3000` | Shows only port 3000 |
 | `port-city --json` | Prints JSON instead of a table |
 | `port-city serve` | Serves the city view and opens it in your browser |
+| `port-city run npm run dev` | Runs a command as usual and keeps its output, for [logs](#logs) |
 | `port-city service install` | Keeps the city running in the background |
 | `port-city service uninstall` | Stops that |
 | `port-city --help` | Prints the usage |
 
 Exit codes: `0` on success, `1` if nothing is listening on the port you asked for or `serve`
-or `service` fails, and `2` for a bad argument.
+or `service` fails, and `2` for a bad argument. `run` exits with the code of its command.
 
 ## City view
 
@@ -134,15 +136,28 @@ memory, never in a file.
 
 The details of a service that writes to a log file have a "Show logs" button, also after a
 crash. It shows the last lines, up to 200 from the last 64 KB, with the file's path, a Refresh
-button and a choice of files if there are several. It does not refresh by itself.
+button and a choice of files if there are several. It does not refresh by itself. "Hide logs"
+puts them away.
 
 The files are those the service has open for writing: where its standard output and error go,
-if that is a file, and others named `*.log`, `*.err` or `*.out`. A dev server started in a
-terminal usually writes only to the terminal, so there is nothing to show. Port City asks `lsof`
+if that is a file, and others named `*.log`, `*.err` or `*.out`. Port City asks `lsof`
 for new services and again every 30 seconds, and remembers the names for after a crash.
 
-Logs can hold passwords and tokens. A file is read only when you press the button, and its
-text is never stored or copied by Port City. Terminal colours and other control characters are
+A dev server usually writes only to its terminal. Put `port-city run` in front of the command to
+see its output here too:
+
+```sh
+port-city run npm run dev
+```
+
+The program still gets a real terminal, so colours, typing and Ctrl-C work as before. Only
+Ctrl-Z does nothing. A copy of the output goes to a file in
+`~/Library/Application Support/port-city/runs` that only your user can read: up to the last
+5 MB of each run, deleted 7 days after its last output, once Port City runs again. Programs
+started without `run` are never recorded.
+
+Logs can hold passwords and tokens, and so can what `run` keeps. A file is read only when you
+press the button, and showing it makes no further copy. Terminal colours and other control characters are
 removed. While `serve` runs, any program or user on this machine can ask it for these lines,
 also for files they could not open themselves.
 
@@ -236,10 +251,10 @@ Done:
 - [x] City history: what started, stopped and crashed
 - [x] Copy a service's folder and start command, to restart it yourself
 - [x] Logs for services that write to a file
+- [x] Logs for dev servers, with `port-city run`
 
 Later:
 
-- [ ] Output of dev servers started in a terminal
 - [ ] A restart button for each service
 - [ ] Linux
 - [ ] Windows
@@ -265,6 +280,7 @@ blood test
 | `idle.blood` | Remembers when each service was last used |
 | `history.blood` | Records what started, stopped and crashed, and saves it |
 | `launch.blood` | Works out how a service was started |
+| `run.blood` | Runs a command in a terminal of its own and keeps its output |
 | `logs.blood` | Finds services' log files and reads the end of one |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |

@@ -688,7 +688,7 @@ async function resetLogs(service, burnt) {
   logsFiles = list.files;
   const none = !logsFiles.length;
   $("logs-show").hidden = none;
-  setText($("logs-note"), !none ? LOGS_NOTE : burnt ? "It wrote to no log file, so there is nothing to show." : !service.repo ? "It writes to no log file, so there is nothing to show." : "It writes to no log file, so there is nothing to show. A dev server's output usually goes to its terminal.");
+  setText($("logs-note"), !none ? LOGS_NOTE : burnt ? "It wrote to no log file, so there is nothing to show." : !service.repo ? "It writes to no log file, so there is nothing to show." : "It writes to no log file. To see a dev server's output here, start it with port-city run, such as: port-city run npm run dev");
 }
 // Log text does not stay in the page once it is out of sight.
 function forgetLogText() {

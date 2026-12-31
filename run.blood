@@ -1,0 +1,303 @@
+namespace port_city
+
+/// Most output kept for one run. Past it, the older half is dropped.
+pub const MAX_RECORDED: u64 = 5242880
+
+/// How long the output of a finished run is kept.
+pub const KEEP_RUNS_MS: i64 = 604800000
+
+/// How often to look for a new window size, signals and the end of the program while quiet.
+priv const TICK_MS: i32 = 100
+
+/// How long a program may take to stop once asked, before it is made to.
+priv const STOP_MS: i64 = 5000
+
+/// `struct termios` on macOS.
+priv const TERMIOS_BYTES: u64 = 72
+
+priv const CTRL_D: u8 = 4
+priv const CTRL_Z: u8 = 26
+
+priv extern service Tty {
+    fn tcgetattr(fd: i32, @ptr mut termios: [u8]) -> i32 fails { std.os.Errno } = "tcgetattr"
+    fn tcsetattr(fd: i32, when: i32, @ptr termios: [u8]) -> i32 fails { std.os.Errno } = "tcsetattr"
+    fn cfmakeraw(@ptr mut termios: [u8]) = "cfmakeraw"
+    fn tcgetpgrp(fd: i32) -> i32 fails { std.os.Errno } = "tcgetpgrp"
+    fn getpgrp() -> i32 = "getpgrp"
+    fn getpid() -> i32 = "getpid"
+    fn signal(number: i32, handler: u64) -> u64 = "signal"
+}
+
+/// The command after `port-city run`, with an optional `--` before it.
+pub fn run_words(args: Vec<str>) -> Vec<str> {
+    let from: u64 = if args.len() > 1 && args[1] == "--" { 2 } else { 1 }
+    if from >= args.len() {
+        return []
+    }
+    args.slice(from, args.len())
+}
+
+/// Where the output of runs is kept.
+pub fn runs_dir(state: str) -> str {
+    "$state/runs"
+}
+
+/// The process that wrote the file `name`, which is `PID-TIME.log`, or 0 for any other file.
+pub fn run_pid(name: str) -> u64 {
+    if !name.ends_with(".log") {
+        return 0
+    }
+    let parts = name.replace(".log", "").split("-")
+    if parts.len() != 2 || (std.num.parse_u64(parts[1]) ?? 0) == 0 {
+        return 0
+    }
+    std.num.parse_u64(parts[0]) ?? 0
+}
+
+/// Whether `p` is a `port-city run`.
+pub fn is_run(p: Started) -> bool {
+    p.exe == "port-city" && p.args.len() > 2 && p.args[1] == "run"
+}
+
+/// Deletes the output of runs that ended more than [[KEEP_RUNS_MS]] ago. Only files named as
+/// `run` names them are touched.
+pub fn forget_runs(state: str, now: i64) needs { std.sys.Fs, Sysctl } {
+    let dir = runs_dir(state)
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        let pid = run_pid(e.name)
+        if pid == 0 {
+            continue
+        }
+        let path = "$dir/${e.name}"
+        let .Ok(stat) = try std.sys.Fs.stat(path) else { continue }
+        if stat.kind != .File || now - stat.modified.ns / 1000000 < KEEP_RUNS_MS {
+            continue
+        }
+        // A quiet program may still be running.
+        if started(pid) is .Some(p) && is_run(p) {
+            continue
+        }
+        std.sys.Fs.remove(path) ?? ()
+    }
+}
+
+/// What is kept of a program's output.
+priv struct Recording {
+    fd: Option<std.os.Fd>
+    len: u64
+}
+
+/// Runs `words` in a terminal of its own that passes everything on to this one, and keeps a
+/// copy of what it prints. Returns the exit code to end with.
+pub fn run(words: Vec<str>, state: str) -> u8
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.os.Libc, Sysctl, Tty, pty.PtySys } {
+    let now = std.time.wall_ns() / 1000000
+    forget_runs(state, now)
+    let recording = match try start_recording(state, now) {
+        .Ok(r) => r
+        .Err(e) => {
+            std.sys.Stdio.eprintln("port-city: cannot keep the output (${e.kind}); running it anyway")
+            Recording { fd: .None, len: 0 }
+        }
+    }
+    let size = tty_size()
+    let options = pty.SpawnOptions.new(size)
+    let child = match try pty.Pty.spawn(words[0], words.slice(1, words.len()), options) {
+        .Ok(p) => p
+        .Err(e) => {
+            stop_recording(move recording)
+            let missing = e.kind == .NotFound
+            std.sys.Stdio.eprintln(if missing { "port-city: command not found: ${words[0]}" } else { "port-city: cannot run ${words[0]} (${e.kind})" })
+            return if missing { 127 } else { 126 }
+        }
+    }
+    let signals = catch_signals()
+    // In the background the keyboard belongs to someone else.
+    let typing = (Tty.tcgetpgrp(0) ?? 0) == Tty.getpgrp()
+    let before: Option<Vec<u8>> = if typing { enter_raw() } else { .None }
+    pass_on(mut child, mut recording, signals, size, typing || !std.sys.Stdio.is_tty(0))
+    let status = pty.Pty.close(move child)
+    if before is .Some(termios) {
+        // After what is still being printed.
+        Tty.tcsetattr(0, 1, termios) ?? 0
+    }
+    stop_recording(move recording)
+    exit_code(status)
+}
+
+/// As a shell reports it.
+pub fn exit_code(status: pty.ExitStatus) -> u8 {
+    match status {
+        .Exited(code) => (code % 256).to_u8()
+        .Signaled(signal) => (128 + signal % 128).to_u8()
+        .Unknown => 1
+    }
+}
+
+priv fn start_recording(state: str, now: i64) -> Recording needs { std.sys.Fs, Tty } fails { std.sys.IoError } {
+    let dir = runs_dir(state)
+    std.sys.Fs.make_dir_all(dir)?
+    let path = std.path.OsPath.from_str("$dir/${Tty.getpid()}-$now.log")
+    // Output may hold passwords, so only this user may read it.
+    Recording { fd: .Some(std.sys.Fs.open_mode_os(path, .ReadWriteCreateNew, 0x180)?), len: 0 }
+}
+
+priv fn stop_recording(move recording: Recording) needs { std.sys.Fs } {
+    match move recording.fd {
+        .Some(fd) => std.sys.Fs.close_quiet(move fd)
+        .None => ()
+    }
+}
+
+/// Adds to the copy, and drops its older half once it is too long.
+priv fn keep_output(mut r: Recording, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.fd is .Some(fd) {
+        if r.len + bytes.len() > MAX_RECORDED {
+            let half = std.num.min(r.len, MAX_RECORDED / 2)
+            let recent = std.bytes.Bytes.new()
+            let got = std.sys.Fs.read_at(fd, r.len - half, half, mut recent)?
+            std.sys.Fs.truncate(fd, 0)?
+            std.sys.Fs.write_at(fd, 0, recent.view_of())?
+            r.len = got
+        }
+        std.sys.Fs.write_at(fd, r.len, bytes)?
+        r.len += bytes.len()
+    }
+}
+
+/// The size of this terminal, or an ordinary one when there is none.
+priv fn tty_size() -> pty.WinSize needs { std.os.Libc } {
+    let fds: Vec<i32> = [0, 1, 2]
+    for fd in fds {
+        if (try std.os.term_winsize(fd)) is .Ok(size) && size.rows > 0 && size.cols > 0 {
+            return pty.WinSize { rows: size.rows, cols: size.cols, xpixel: size.x_pixels, ypixel: size.y_pixels }
+        }
+    }
+    pty.WinSize.new(24, 80)
+}
+
+/// Hands every key to the program instead of acting on it here. Returns the settings to go back
+/// to, or nothing if they were not changed.
+priv fn enter_raw() -> Option<Vec<u8>> needs { Tty } {
+    let before: Vec<u8> = Vec.filled(TERMIOS_BYTES, 0)
+    if (try Tty.tcgetattr(0, mut before)).is_err() {
+        return .None
+    }
+    let raw = before.clone()
+    Tty.cfmakeraw(mut raw)
+    if (try Tty.tcsetattr(0, 1, raw)).is_err() {
+        return .None
+    }
+    .Some(before)
+}
+
+/// Queues the signals that would end this process, so that it can pass them on and put the
+/// terminal back first. Returns the queue, or -1.
+priv fn catch_signals() -> i32 needs { std.os.KqueueSys, Tty } {
+    let queue = std.os.KqueueSys.kqueue() ?? -1
+    // A closed pipe shows as a failed write.
+    let _ = Tty.signal(13, 1)
+    if queue >= 0 {
+        let numbers: Vec<i32> = [1, 2, 3, 15]
+        for number in numbers {
+            let change = std.os.Kevent64.change(number.to_u64(), -6, 1, 0)
+            let receipt = std.os.Kevent64.zero()
+            let now = std.os.Timespec { sec: 0, nsec: 0 }
+            if (try std.os.KqueueSys.kevent64_one(queue, change, 1, mut receipt, 0, 0, .Some(now))).is_ok() {
+                let _ = Tty.signal(number, 1)
+            }
+        }
+    }
+    queue
+}
+
+/// Copies between this terminal and the program until it has ended and its output is through.
+priv fn pass_on(mut child: pty.Pty, mut recording: Recording, signals: i32, first_size: pty.WinSize, input: bool)
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.os.Libc, Tty, pty.PtySys } {
+    let .PosixFd(master) = pty.Pty.wait_handle(child) else { return }
+    let size = first_size
+    let reading = input
+    let typed = false
+    let recorded = true
+    let shown = true
+    let stop_at: i64 = 0
+    while true {
+        let fds = std.os.poll_batch(master, std.os.POLLIN)
+        if reading {
+            fds.items[1] = std.os.PollFd { fd: 0, events: std.os.POLLIN, revents: 0 }
+        }
+        let ready = std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(if reading { 2 } else { 1 }), TICK_MS) ?? 0
+        if ready > 0 && fds.items[0].revents != 0 {
+            let out = std.bytes.Bytes.new()
+            let got = pty.Pty.read_some(mut child, mut out) ?? 0
+            if got == 0 {
+                return
+            }
+            if shown && (try std.sys.Stdio.write_out(out.view_of())).is_err() {
+                // Nobody is left to print to, as when a terminal window closes.
+                shown = false
+                pty.Pty.signal(mut child, .Hangup) ?? ()
+            }
+            if recorded && (try keep_output(mut recording, out.view_of())).is_err() {
+                recorded = false
+            }
+        } else if pty.Pty.try_wait(mut child).is_some() {
+            // Ended, and nothing more to print; what it left running does not hold us up.
+            return
+        }
+        if ready > 0 && reading && fds.items[1].revents != 0 {
+            let keys = std.bytes.Bytes.new()
+            let got = std.sys.Stdio.read_in(mut keys) ?? 0
+            let cooked = is_cooked(child)
+            if got == 0 {
+                reading = false
+                if typed && cooked {
+                    pty.Pty.write_all(mut child, [CTRL_D]) ?? ()
+                }
+            } else {
+                typed = true
+                pty.Pty.write_all(mut child, passed_keys(keys.view_of(), cooked)) ?? ()
+            }
+        }
+        let now_size = tty_size()
+        if now_size != size {
+            size = now_size
+            pty.Pty.resize(child, size) ?? ()
+        }
+        for e in ended(signals) {
+            let signal: pty.Signal = match e.pid {
+                1 => .Hangup
+                2 => .Interrupt
+                3 => .Quit
+                _ => .Terminate
+            }
+            pty.Pty.signal(mut child, signal) ?? ()
+            if (e.pid == 1 || e.pid == 15) && stop_at == 0 {
+                stop_at = std.time.wall_ns() / 1000000 + STOP_MS
+            }
+        }
+        if stop_at != 0 && std.time.wall_ns() / 1000000 > stop_at {
+            pty.Pty.signal(mut child, .Kill) ?? ()
+        }
+    }
+}
+
+priv fn is_cooked(child: pty.Pty) -> bool needs { pty.PtySys } {
+    match pty.Pty.line_mode(child) {
+        .CanonicalEcho | .CanonicalNoEcho => true
+        _ => false
+    }
+}
+
+/// Keys as the program gets them. Ctrl-Z is left out where it would suspend the program, as
+/// no shell is there to resume it.
+pub fn passed_keys(keys: [u8], cooked: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in keys {
+        if !cooked || k != CTRL_Z {
+            out.push(k)
+        }
+    }
+    out
+}

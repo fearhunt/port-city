@@ -35,11 +35,21 @@ pub struct Descriptor {
     pub name: str
 }
 
-/// The log files each of `pids` has open, by pid. Only names are looked at, never contents.
+/// The log files each of `pids` has open, by pid, and those of the `port-city run` it was
+/// started by. Only names are looked at, never contents.
 pub fn log_files(pids: Vec<u64>) -> Map<u64, Vec<str>>
-needs { std.sys.Process }
+needs { std.sys.Process, Sysctl }
 fails { std.sys.IoError } {
-    let ids = ["${pid}" for pid in pids]
+    let parents = parse_parents(capture("ps", ["-axo", "pid=,ppid="])?)
+    let runs: Map<u64, u64> = Map.new()
+    let asked = pids.clone()
+    for pid in pids {
+        if run_in(started_by(pid, parents)) is .Some(p) {
+            runs.insert(pid, p.pid)
+            asked.push(p.pid)
+        }
+    }
+    let ids = ["${pid}" for pid in asked]
     let cmd = std.sys.command("lsof")
     // A range of numbers leaves out the program, its libraries and its working directory.
     cmd.args = ["-nP", "-a", "-p", std.text.join(ids, ","), "-d", "0-999999", "-Fpfatn"]
@@ -47,7 +57,13 @@ fails { std.sys.IoError } {
     cmd.env = .Some(["LC_CTYPE=UTF-8"])
     cmd.timeout_ns = 2000000000
     // The exit code is ignored: `lsof` exits 1 when one of the pids has since exited.
-    parse_log_files(std.sys.Process.run_status(cmd)?.stdout)
+    let found = parse_log_files(std.sys.Process.run_status(cmd)?.stdout)
+    for pid in pids {
+        if runs.lookup(pid) is .Some(run) {
+            found.insert(pid, files_of(found, [pid, run]))
+        }
+    }
+    found
 }
 
 /// Reads `lsof -Fpfatn` output: an entry for every process listed, with no files if it has no
@@ -122,7 +138,7 @@ pub fn remember_logs(mut w: Watch, pids: Vec<u64>, found: Map<u64, Vec<str>>) {
 /// Notes which log files services have open while they can still be asked, so that they can be
 /// read after a crash, and forgets those of services that are neither standing nor burning.
 pub fn learn_logs(mut w: Watch, services: Vec<Service>, now: i64)
-needs { std.sys.Process } {
+needs { std.sys.Process, Sysctl } {
     let again = now - w.logs_at >= RELEARN_MS
     if again {
         w.logs_at = now

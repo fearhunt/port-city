@@ -1,0 +1,46 @@
+namespace port_city
+
+test "run takes everything after it as the command" {
+    assert run_words(["run", "npm", "run", "dev"]) == ["npm", "run", "dev"]
+    assert run_words(["run", "--", "npm", "--json"]) == ["npm", "--json"]
+    assert run_words(["run", "npm", "--", "x"]) == ["npm", "--", "x"]
+    assert run_words(["run"]).is_empty()
+    assert run_words(["run", "--"]).is_empty()
+}
+
+test "only files named by run are its own" {
+    assert run_pid("4100-1700000000000.log") == 4100
+    assert run_pid("notes.log") == 0
+    assert run_pid("4100.log") == 0
+    assert run_pid("4100-later.log") == 0
+    assert run_pid("4100-1700000000000.txt") == 0
+}
+
+test "exit codes are those a shell would give" {
+    assert exit_code(.Exited(0)) == 0
+    assert exit_code(.Exited(3)) == 3
+    assert exit_code(.Signaled(2)) == 130
+    assert exit_code(.Signaled(9)) == 137
+}
+
+test "Ctrl-Z is kept from programs it would suspend" {
+    assert passed_keys([97, 26, 98], true) == [97, 98]
+    assert passed_keys([97, 26, 98], false) == [97, 26, 98]
+    assert passed_keys([3], true) == [3]
+}
+
+test "a service is traced to the run that started it" {
+    let node = Started { pid: 3, exe: "node", args: ["node", "srv.js"] }
+    let sh = Started { pid: 2, exe: "sh", args: ["sh", "-c", "node srv.js"] }
+    let npm = Started { pid: 5, exe: "node", args: ["npm run dev"] }
+    let wrapper = Started { pid: 1, exe: "port-city", args: ["/x/bin/port-city", "run", "npm", "run", "dev"] }
+    let zsh = Started { pid: 9, exe: "zsh", args: ["-zsh"] }
+    let found = run_in([node.clone(), sh.clone(), npm.clone(), wrapper.clone(), zsh.clone()])
+    assert (found is .Some(p) && p.pid == 1)
+    assert run_in([node.clone(), sh.clone(), npm.clone(), zsh.clone()]).is_none()
+    assert run_in([node.clone(), zsh.clone(), wrapper.clone()]).is_none()
+    let server = Started { pid: 4, exe: "port-city", args: ["port-city", "serve", "--no-open"] }
+    assert !is_run(server)
+    let o = origin([node, sh, npm, wrapper, zsh])
+    assert (o is .Some(c) && c.pid == 1 && c.command == "port-city run npm run dev")
+}

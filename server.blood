@@ -15,6 +15,9 @@ priv const MAX_HEAD: u64 = 8192
 /// How often to look when no page is asking, so crashes are seen with the browser closed.
 priv const LOOK_MS: i64 = 10000
 
+/// How often old output of `port-city run` is looked for.
+priv const TIDY_MS: i64 = 3600000
+
 /// Sent with every reply; it is also how another port-city recognises this one.
 priv const SERVER: str = "Server: port-city"
 
@@ -144,7 +147,7 @@ fails { std.sys.IoError } {
     // Without the lock another port-city is saving; this one keeps its history in memory.
     let path = if lock.is_some() { file } else { "" }
     let watch = std.sync.Mutex.new(move first)
-    run_workers(listener, port, watch, path, opts.alerts)
+    run_workers(listener, port, watch, state, path, opts.alerts)
     match move lock {
         .Some(held) => std.sys.Fs.Lock.release(move held)
         .None => ()
@@ -199,11 +202,11 @@ priv fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } f
 }
 
 /// Borrows the listener: forked tasks may share a borrow, not take the socket.
-priv fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
+priv fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, state: str, path: str, alerts: bool)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        workers.push_linear(fork { look_forever(watch, path, alerts) })
+        workers.push_linear(fork { look_forever(watch, state, path, alerts) })
         for _ in 0..WORKERS {
             workers.push_linear(fork { accept_forever(listener, port, watch) })
         }
@@ -213,12 +216,18 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 
 /// Keeps the watch current between requests, and saves its history to `path` unless that is
 /// empty. What fails is tried again next time.
-priv fn look_forever(watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
+priv fn look_forever(watch: std.sync.Mutex<Watch>, state: str, path: str, alerts: bool)
 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     let failing = false
     let unsaved = false
     let told: Map<u64, i64> = Map.new()
+    let tidied_at: i64 = 0
     while true {
+        let started_at = std.time.wall_ns() / 1000000
+        if started_at - tidied_at > TIDY_MS {
+            forget_runs(state, started_at)
+            tidied_at = started_at
+        }
         let wait = LOOK_MS
         match try look_shared(watch) {
             .Ok(city) => {
