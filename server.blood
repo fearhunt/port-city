@@ -24,6 +24,7 @@ pub enum Route {
     Page
     City
     Services
+    History
     NotFound
     NotGet
     BadHost
@@ -60,6 +61,8 @@ pub fn route(head: str, port: u64) -> Route {
         .Page
     } else if request[1] == "/api/city" {
         .City
+    } else if request[1] == "/api/history" {
+        .History
     } else if request[1] == "/api/services" {
         .Services
     } else {
@@ -68,8 +71,9 @@ pub fn route(head: str, port: u64) -> Route {
 }
 
 /// Serves the city on 127.0.0.1 until the process is stopped. Returns only if it cannot
-/// start or another port-city already serves it, with the exit code.
-pub fn serve(opts: Options) -> u8
+/// start or another port-city already serves it, with the exit code. The history is kept in
+/// the directory `state`.
+pub fn serve(opts: Options, state: str) -> u8
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks }
 fails { std.sys.IoError } {
     let port = opts.port ?? DEFAULT_PORT
@@ -112,10 +116,44 @@ fails { std.sys.IoError } {
     if !opts.no_open {
         open_browser(url)
     }
-    let watch = std.sync.Mutex.new(new_watch(queue))
-    run_workers(listener, port, watch, opts.alerts)
+    let first = new_watch(queue)
+    let file = "$state/history.json"
+    let lock = open_history(mut first, state, file)
+    // Without the lock another port-city is saving; this one keeps its history in memory.
+    let path = if lock.is_some() { file } else { "" }
+    let watch = std.sync.Mutex.new(move first)
+    run_workers(listener, port, watch, path, opts.alerts)
+    match move lock {
+        .Some(held) => std.sys.Fs.Lock.release(move held)
+        .None => ()
+    }
     let _ = std.sync.Mutex.into_inner(move watch)
     1
+}
+
+/// Reads the saved history into `w` and claims the right to save it.
+fn open_history(mut w: Watch, state: str, file: str) -> Option<std.sys.Fs.Lock>
+needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        std.sys.Fs.make_dir_all(state)?
+        let .Some(lock) = std.sys.Fs.try_lock_path(file)? else {
+            std.sys.Stdio.eprintln("port-city: another port-city keeps the history; this one will not save it")
+            return .None
+        }
+        if std.sys.Fs.exists(file) ?? false {
+            let text = std.sys.Fs.read_text(file) ?? ""
+            let read = try from_saved(mut w, text, std.time.wall_ns() / 1000000)
+            if read.is_err() {
+                std.sys.Stdio.eprintln("port-city: the history in $file could not be read; starting a new one")
+            }
+        }
+        .Some(move lock)
+    } catch {
+        std.sys.IoError { kind } => {
+            std.sys.Stdio.eprintln("port-city: cannot keep a history in $state (${kind})")
+            .None
+        }
+    }
 }
 
 fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
@@ -139,11 +177,11 @@ fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails 
 }
 
 /// Borrows the listener: forked tasks may share a borrow, not take the socket.
-fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, alerts: bool)
+fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        workers.push_linear(fork { look_forever(watch, alerts) })
+        workers.push_linear(fork { look_forever(watch, path, alerts) })
         for _ in 0..WORKERS {
             workers.push_linear(fork { accept_forever(listener, port, watch) })
         }
@@ -151,10 +189,12 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
     }
 }
 
-/// Keeps the watch current between requests. A failed survey is tried again next time.
-fn look_forever(watch: std.sync.Mutex<Watch>, alerts: bool)
+/// Keeps the watch current between requests, and saves its history to `path` unless that is
+/// empty. What fails is tried again next time.
+fn look_forever(watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
     let failing = false
+    let unsaved = false
     let told: Map<u64, i64> = Map.new()
     while true {
         let wait = LOOK_MS
@@ -181,6 +221,14 @@ needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Kqueue
                 failing = true
             }
         }
+        if !path.is_empty() {
+            let saved = try save_shared(watch, path)
+            // Once per outage, like above.
+            if saved.is_err() && !unsaved {
+                std.sys.Stdio.eprintln("port-city: could not save the history to $path")
+            }
+            unsaved = saved.is_err()
+        }
         std.tasks.sleep(std.time.millis(wait)) ?? ()
     }
 }
@@ -190,6 +238,12 @@ fn look_shared(watch: std.sync.Mutex<Watch>) -> City
 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys }
 fails { std.sys.IoError } {
     watch.with { mut w => look(mut w)? }
+}
+
+fn save_shared(watch: std.sync.Mutex<Watch>, path: str)
+needs { std.sys.Fs, std.sys.Clock }
+fails { std.sys.IoError } {
+    let _ = watch.with { mut w => save(mut w, path, std.time.wall_ns() / 1000000)? }
 }
 
 /// Who answers on a port.
@@ -265,6 +319,10 @@ fails { std.sys.IoError } {
         .City => match try look_shared(watch) {
             .Ok(city) => respond(conn, "200 OK", "application/json", std.json.encode(city))?
             .Err(_) => respond(conn, "500 Internal Server Error", "text/plain", "could not read the services\n")?
+        }
+        .History => {
+            let history = watch.with { mut w => History { events: w.events.clone() } }
+            respond(conn, "200 OK", "application/json", std.json.encode(history))?
         }
         .Services => match try survey() {
             .Ok(services) => respond(conn, "200 OK", "application/json", std.json.encode(services))?

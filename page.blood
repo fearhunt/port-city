@@ -103,6 +103,12 @@ button.lot:hover svg { transform: translateY(-5px); }
 .lot.forgotten .tag { border-style: dashed; }
 .lot.forgotten:not(.selected) .tag, .lot.forgotten:not(.selected) .tag i { color: var(--soft); }
 #idle { margin: 0 0 12px; padding: 8px 10px; border: 1px dashed var(--soft); border-radius: 6px; }
+#events li { justify-content: flex-start; gap: 10px; align-items: baseline; }
+#events time { color: var(--soft); font: 12px ui-monospace, Menlo, monospace; white-space: nowrap; }
+#events .crashed strong { color: var(--bad); }
+#events .watching { color: var(--soft); font-style: italic; }
+#events button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+#events button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
 .lot.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
@@ -123,11 +129,11 @@ button.lot:hover svg { transform: translateY(-5px); }
 #legend { display: flex; flex-wrap: wrap; gap: 2px 22px; padding: 7px 16px; background: var(--card); border-top: 1px solid var(--line); font-size: 12.5px; }
 #legend[hidden] { display: none; }
 #legend p { margin: 0; }
-#panel { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0003; cursor: auto; right: 12px; top: 12px; bottom: 12px; width: 340px; overflow: auto; padding: 16px; overflow-wrap: anywhere; touch-action: auto; transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s, visibility .28s; }
-#panel.closed { transform: translateX(24px); opacity: 0; visibility: hidden; }
-#panel h2 { margin: 0 40px 2px 0; font-size: 22px; line-height: 1.2; }
+.side-panel { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0003; cursor: auto; right: 12px; top: 12px; bottom: 12px; width: 340px; overflow: auto; padding: 16px; overflow-wrap: anywhere; touch-action: auto; transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s, visibility .28s; }
+.side-panel.closed { transform: translateX(24px); opacity: 0; visibility: hidden; }
+.side-panel h2 { margin: 0 40px 2px 0; font-size: 22px; line-height: 1.2; }
 #panel h2 b { font-family: ui-monospace, Menlo, monospace; color: var(--accent); }
-#close { position: absolute; right: 10px; top: 10px; }
+#close, #history-close { position: absolute; right: 10px; top: 10px; }
 #where { margin: 0 0 12px; color: var(--soft); }
 #stopped { margin: 0 0 12px; padding: 6px 10px; border: 1px dashed var(--bad); border-radius: 6px; }
 dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; }
@@ -140,8 +146,8 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
 
 @media (max-width: 720px) {
   header { padding: 8px 10px; }
-  #panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 58%; }
-  #panel.closed { transform: translateY(24px); }
+  .side-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 58%; }
+  .side-panel.closed { transform: translateY(24px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { transition: none !important; animation: none !important; }
@@ -158,6 +164,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <button class="tool" id="out" aria-label="Zoom out">−</button>
     <button class="tool" id="in" aria-label="Zoom in">+</button>
     <button class="tool" id="fit">Fit city</button>
+    <button class="tool" id="history-open" aria-expanded="false" aria-controls="history">History</button>
     <button class="tool" id="key" aria-expanded="true" aria-controls="legend">Legend</button>
   </div>
 </header>
@@ -169,7 +176,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <div id="lots"></div>
   </div>
   <div id="empty" hidden>Nothing is listening. Start a server and a building will rise.</div>
-  <aside id="panel" class="closed" aria-label="Service details">
+  <aside id="panel" class="side-panel closed" aria-label="Service details">
     <button class="tool" id="close" aria-label="Close details">✕</button>
     <h2><b id="p-port"></b> <span id="p-name"></span></h2>
     <p id="where"></p>
@@ -188,6 +195,11 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     </dl>
     <h3 id="p-used">Used by</h3>
     <ul id="p-clients"></ul>
+  </aside>
+  <aside id="history" class="side-panel closed" aria-label="City history">
+    <button class="tool" id="history-close" aria-label="Close history">✕</button>
+    <h2>History</h2>
+    <div id="events"></div>
   </aside>
 </main>
 <footer id="legend">
@@ -598,6 +610,7 @@ function select(key) {
   shown = "";
   last = items.get(key).data.service;
   fillPanel();
+  showHistory(false);
   panel.classList.remove("closed");
   mark();
   reveal(items.get(key));
@@ -656,6 +669,57 @@ function fillPanel() {
   $("p-clients").replaceChildren(...rows);
 }
 
+// ---- history ----
+const historyOpen = () => !$("history").classList.contains("closed");
+function showHistory(open) {
+  if (open === historyOpen()) return;
+  if (open) { close(); loadHistory(); }
+  const inside = $("history").contains(document.activeElement);
+  $("history").classList.toggle("closed", !open);
+  $("history-open").setAttribute("aria-expanded", open);
+  if (!open && inside) $("history-open").focus();
+}
+const WORDS = { started: "started", stopped: "stopped", crashed: "crashed" };
+let told = "";
+async function loadHistory() {
+  let events;
+  try {
+    const reply = await fetch("/api/history", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!reply.ok) return;
+    events = (await reply.json()).events;
+  } catch { return; } // the poll already says when the server is away
+  const today = new Date().toDateString(), state = today + events.length + JSON.stringify(events.at(-1));
+  if (state === told) return;
+  told = state;
+  const out = [];
+  let day = "", list = null;
+  for (const e of events.reverse()) {
+    const at = new Date(e.at);
+    if (at.toDateString() !== day) {
+      day = at.toDateString();
+      out.push(el("h3"));
+      out.at(-1).textContent = day === today ? "Today" : at.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+      out.push(list = el("ul"));
+    }
+    const li = el("li", { class: e.kind in WORDS ? e.kind : "watching" }, list);
+    el("time", { datetime: at.toISOString() }, li).textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const text = el("span", {}, li);
+    if (!(e.kind in WORDS)) { text.textContent = "Port City started watching"; continue; }
+    const key = "s|" + e.port + "|" + e.process, name = (e.repo ? base(e.repo) : e.process) + " :" + e.port;
+    if (items.get(key)?.data?.service) {
+      const go = el("button", { type: "button" }, text);
+      go.textContent = name;
+      go.onclick = () => { if (items.has(key)) select(key); };
+    } else text.append(name);
+    text.append(" ");
+    el("strong", {}, text).textContent = WORDS[e.kind];
+    if (e.reason) text.append(": " + e.reason);
+  }
+  $("events").replaceChildren(...out);
+}
+$("history-open").onclick = () => showHistory(!historyOpen());
+$("history-close").onclick = () => showHistory(false);
+
 // ---- camera: only the reader moves it, apart from the first fit ----
 const cam = { x: 0, y: 0, s: 1 };
 function apply() {
@@ -702,7 +766,7 @@ function zoom(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
 function pan(dx, dy) { cam.x += dx; cam.y += dy; moved = true; apply(); }
 // Moves just enough to bring a building out from under the edge or the panel.
 function reveal(item) {
-  const narrow = innerWidth <= 720, open = !panel.classList.contains("closed");
+  const narrow = innerWidth <= 720, open = !panel.classList.contains("closed") || historyOpen();
   const right = stage.clientWidth - (open && !narrow ? 364 : 0);
   const bottom = stage.clientHeight * (open && narrow ? .4 : 1);
   const at = iso(item.u, item.v);
@@ -714,7 +778,7 @@ function reveal(item) {
 
 let drag = null;
 stage.addEventListener("pointerdown", e => {
-  if (e.button || e.target.closest(".lot, #panel")) return;
+  if (e.button || e.target.closest(".lot, .side-panel")) return;
   drag = { x: e.clientX, y: e.clientY };
   stage.setPointerCapture(e.pointerId);
   stage.classList.add("dragging");
@@ -728,7 +792,7 @@ for (const type of ["pointerup", "pointercancel"]) {
   stage.addEventListener(type, () => { drag = null; stage.classList.remove("dragging"); });
 }
 stage.addEventListener("wheel", e => {
-  if (e.target.closest("#panel")) return;
+  if (e.target.closest(".side-panel")) return;
   e.preventDefault();
   const rect = stage.getBoundingClientRect();
   if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY / 100), e.clientX - rect.left, e.clientY - rect.top);
@@ -737,8 +801,8 @@ stage.addEventListener("wheel", e => {
 // The browser scrolls a clipped box to show what has focus; the camera does that instead.
 stage.addEventListener("scroll", () => stage.scrollTo(0, 0));
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") return close();
-  if (e.metaKey || e.ctrlKey || e.altKey || panel.contains(e.target)) return;
+  if (e.key === "Escape") return historyOpen() ? showHistory(false) : close();
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.(".side-panel")) return;
   const step = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
   if (step) { e.preventDefault(); pan(...step); }
   else if (e.key === "+" || e.key === "=") zoom(1.2);
@@ -777,6 +841,7 @@ async function poll() {
     const city = await reply.json();
     document.body.classList.remove("down");
     render(city);
+    if (historyOpen()) loadHistory();
   } catch (error) {
     console.warn("port-city:", error.message);
     document.body.classList.add("down");

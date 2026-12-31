@@ -97,8 +97,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
         }
         if opts.serve {
+            let home = std.sys.Env.var("HOME") ?? ""
             provide { std.tasks.PoolTasks, std.os.KqueueSys } {
-                return serve(opts)?
+                return serve(opts, "$home/Library/Application Support/port-city")?
             }
         }
         let services = survey()?

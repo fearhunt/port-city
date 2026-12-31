@@ -35,7 +35,8 @@ not on your `PATH`, the script prints the line to add. Then run `port-city` from
 
 - **Install somewhere else:** `BIN_DIR=/some/directory ./install.sh`
 - **Update:** `git pull && ./install.sh`
-- **Uninstall:** `port-city service uninstall`, then `rm ~/.local/bin/port-city`
+- **Uninstall:** `port-city service uninstall`, then `rm ~/.local/bin/port-city`. To remove the
+  [history](#history) too: `rm -r ~/Library/Application\ Support/port-city`
 
 ## Usage
 
@@ -78,14 +79,24 @@ notification when a service crashes.
 - **Fires** are services that crashed. A fire burns for a day, until something listens on the
   port again, or until you put it out from the building's details.
 - **Boarded-up buildings** are forgotten servers: run from a repo, not a database, and with no
-  connections seen for a day or more. Port City only remembers this while it runs, and looks
-  every 10 seconds (2 while the page is open), so it misses very short visits. Keep it running
-  with `service install`, below.
+  connections seen for a day or more. Time when Port City is not running does not count. It looks every
+  10 seconds (2 while the page is open), so it misses very short visits.
 - **Click a building**, or focus it and press Enter, for its details.
 
 The page asks for new data every 2 seconds while its tab is visible. Drag or use the arrow
 keys to move; pinch on a trackpad or use `+` and `-` to zoom. Port City is itself a service, so it
 appears in its own city.
+
+## History
+
+The History button lists what started, stopped and crashed in the last 7 days. "Port City
+started watching" marks a gap: nothing is known about the time just before it. Services on
+ports from 49152 up outside a repo are left out, because they are mostly apps' own helpers.
+
+`serve` keeps this in `~/Library/Application Support/port-city/history.json`, which only your
+user can read: the time, port, process name, repo path and reason of each event, and when each
+service was last used. If two copies of `serve` run, only the first saves. To clear the
+history, stop Port City and delete that directory.
 
 ## Crashes
 
@@ -99,7 +110,7 @@ While `serve` runs, macOS tells it how each service it has seen ends:
 It looks for new services every 10 seconds, or every 2 while the page is open, so it can miss
 one that starts and crashes in between. If several processes share a port, there is no fire
 while one of them still serves it. Crashes of other users' processes are not seen, and fires
-are forgotten when `serve` stops.
+go out when `serve` stops; the history keeps the crash.
 
 To catch crashes while no page is open, and be notified of them, run it in the background:
 
@@ -122,12 +133,12 @@ Script Editor, and that is where to allow or silence them. `--no-notify` turns t
 
 Port City reads `lsof` for listening ports and working directories, and `ps` for process
 names, uptimes, CPU and memory. It sends nothing off your machine, and writes no files except the
-launchd job you ask for with `service install` and its log.
+[history](#history), and the launchd job you ask for with `service install` with its log.
 Only `serve` uses the network, and only on loopback:
 
 - It listens on `127.0.0.1`, never on other interfaces.
 - It answers `GET /`, `GET /api/services` (the same JSON as `--json`) and `GET /api/city` (the
-  same with fires and forgotten servers), and nothing else.
+  same with fires and forgotten servers) and `GET /api/history`, and nothing else.
 - It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
   no CORS headers, so other web pages cannot read your data.
 - The page loads nothing from elsewhere.
@@ -160,10 +171,10 @@ Done:
 - [x] Network marker: which services accept connections from other devices
 - [x] Crash notifications
 - [x] Forgotten servers: those with nobody connected for a day or more
+- [x] City history: what started, stopped and crashed
 
 Next, in this order:
 
-- [ ] City history: what started, stopped and crashed today
 - [ ] Copy a service's folder and start command, to restart it yourself
 
 Later:
@@ -192,6 +203,7 @@ blood test
 | `fires.blood` | Watches how services end, and keeps the fires |
 | `alerts.blood` | Decides which crashes to announce, and shows the notification |
 | `idle.blood` | Remembers when each service was last used |
+| `history.blood` | Records what started, stopped and crashed, and saves it |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |

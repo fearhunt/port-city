@@ -19,8 +19,7 @@ pub fn due(mut told: Map<u64, i64>, fires: Vec<Fire>, now: i64) -> Vec<Fire> {
     let out: Vec<Fire> = []
     for f in fires {
         let port = f.service.port
-        // Without a repo, a random port is most likely some app's helper process.
-        if now - f.at < SETTLE_MS || (f.service.repo.is_empty() && port >= FIRST_RANDOM_PORT) {
+        if now - f.at < SETTLE_MS || is_helper(f.service) {
             continue
         }
         let last = told.lookup(port)
@@ -34,6 +33,11 @@ pub fn due(mut told: Map<u64, i64>, fires: Vec<Fire>, now: i64) -> Vec<Fire> {
         }
     }
     out
+}
+
+/// Without a repo, a random port is most likely some app's helper process.
+pub fn is_helper(s: Service) -> bool {
+    s.repo.is_empty() && s.port >= FIRST_RANDOM_PORT
 }
 
 /// Whether a fire is too fresh to announce yet.

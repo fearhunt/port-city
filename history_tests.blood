@@ -1,0 +1,85 @@
+namespace port_city
+
+const BOTH: str = "p10\ncnode\nn*:3000\np20\ncredis\nn*:6379\np30\ncapp\nn*:60000\n"
+const REDIS: str = "p20\ncredis\nn*:6379\n"
+
+fn kinds(w: Watch) -> str {
+    let out: Vec<str> = []
+    for e in w.events {
+        out.push("${e.kind} ${e.port}")
+    }
+    std.text.join(out, ", ")
+}
+
+fn begun() -> Watch {
+    let w = new_watch(-1)
+    record(mut w, parse_listeners(BOTH), 1)
+    w
+}
+
+test "what already runs is not news" {
+    let w = begun()
+    record(mut w, parse_listeners(BOTH), 2)
+    assert kinds(w) == "watching 0"
+}
+
+test "a crash is told from a stop, helpers are left out" {
+    let w = begun()
+    w.exits.insert(10, 256)
+    record(mut w, parse_listeners(REDIS), 2)
+    assert kinds(w) == "watching 0, crashed 3000"
+    assert w.events[1].reason == "exited with code 1"
+    w.exits.insert(20, 15)
+    record(mut w, [], 3)
+    assert kinds(w) == "watching 0, crashed 3000, stopped 6379"
+}
+
+test "an exit reported a look later still counts" {
+    let w = begun()
+    record(mut w, parse_listeners(REDIS), 2)
+    assert kinds(w) == "watching 0"
+    w.exits.insert(10, 11)
+    record(mut w, parse_listeners(REDIS), 3)
+    assert kinds(w) == "watching 0, crashed 3000"
+}
+
+test "a port closed without an exit is a stop" {
+    let w = begun()
+    record(mut w, parse_listeners(REDIS), 2)
+    record(mut w, parse_listeners(REDIS), 3)
+    assert kinds(w) == "watching 0, stopped 3000"
+}
+
+test "a restart is an end and a start" {
+    let w = begun()
+    w.exits.insert(20, 15)
+    record(mut w, parse_listeners("p10\ncnode\nn*:3000\np21\ncredis\nn*:6379\np30\ncapp\nn*:60000\n"), 2)
+    assert kinds(w) == "watching 0, stopped 6379, started 6379"
+}
+
+test "old events go" {
+    let w = begun()
+    record(mut w, parse_listeners(REDIS), 2 + KEEP_MS)
+    record(mut w, parse_listeners(REDIS), 3 + KEEP_MS)
+    assert kinds(w) == "stopped 3000"
+}
+
+test "saved state comes back, without the time in between" {
+    let w = begun()
+    w.used.insert("3000|10", 500)
+    let next = new_watch(-1)
+    from_saved(mut next, to_saved(w, 1000), 5000)?
+    assert kinds(next) == "watching 0"
+    assert next.used.lookup("3000|10") == .Some(4500)
+    assert (try from_saved(mut next, "not json", 1)).is_err()
+}
+
+test "saves on news, not on every look" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state")?
+        let w = begun()
+        assert save(mut w, "/state/history.json", 1000)?
+        assert !save(mut w, "/state/history.json", 2000)?
+        assert save(mut w, "/state/history.json", 1000 + SAVE_MS)?
+    }
+}

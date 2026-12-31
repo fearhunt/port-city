@@ -46,10 +46,32 @@ pub struct Watch {
     pub fires: Vec<Fire>
     /// See [[note_use]].
     pub used: Map<str, i64>
+    /// See [[record]]: the services at the last look, those on their way out, and how watched
+    /// processes ended.
+    pub events: Vec<Event>
+    pub looked: bool
+    pub last: Vec<Service>
+    pub leaving: Vec<Leaving>
+    pub exits: Map<u64, i32>
+    /// Whether there are events to save, and when that was last done.
+    pub changed: bool
+    pub saved_at: i64
 }
 
 pub fn new_watch(queue: i32) -> Watch {
-    Watch { queue: queue, watched: Map.new(), fires: [], used: Map.new() }
+    Watch {
+        queue: queue
+        watched: Map.new()
+        fires: []
+        used: Map.new()
+        events: []
+        looked: false
+        last: []
+        leaving: []
+        exits: Map.new()
+        changed: false
+        saved_at: 0
+    }
 }
 
 /// Surveys the machine and brings `w` up to date with it.
@@ -66,7 +88,9 @@ fails { std.sys.IoError } {
     let now = std.time.wall_ns() / 1000000
     for e in ended(w.queue) {
         process_ended(mut w, e.pid, e.status, now)
+        w.exits.insert(e.pid, e.status)
     }
+    record(mut w, services, now)
     let fires = burning(w, services, now)
     note_use(mut w.used, services, now)
     let quiet = forgotten(w.used, services, now)
