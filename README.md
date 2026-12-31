@@ -18,7 +18,7 @@ open connections are roads and crashes are fires.
 
 ## Requirements
 
-- macOS on Apple silicon. Windows is planned.
+- macOS on Apple silicon. Linux is planned.
 - [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 16 or newer, to build it.
   Blood is pre-alpha, so other versions may not compile this code.
 
@@ -130,11 +130,27 @@ There is no password: other programs and users on the same machine can read it w
 
 ## Roadmap
 
+Done:
+
 - [x] Ports, owners and repos
 - [x] Connections between services
 - [x] The city view
 - [x] Crash detection
-- [ ] Logs and restart for each service
+
+Next, in this order:
+
+- [ ] Live metrics: CPU and memory for each service
+- [ ] Network marker: show which services accept connections from other devices
+- [ ] Crash notifications
+- [ ] Linux
+- [ ] Ready-made downloads, so that installing does not need Blood
+- [ ] Forgotten servers: show those that have been up for days with nobody connected
+- [ ] City history: what started, stopped and crashed today
+- [ ] Copy a service's folder and start command, to restart it yourself
+
+Maybe later:
+
+- [ ] Logs and a restart button for each service
 - [ ] Windows
 
 ## Development
