@@ -2,7 +2,38 @@
 
 # Port City
 
-See what is listening on your machine, who is using it, and which repo it runs from.
+Your machine as a living city. See what is listening on it, who is using it, which repo it
+runs from, and what just crashed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/city-dark.png">
+  <img src="docs/city-light.png" alt="An isometric city. Each repo is a coloured district with its services as buildings, joined by roads. One building is on fire and another is boarded up.">
+</picture>
+
+- **Services are buildings**, grouped into a district for each repo.
+- **Open connections are roads**, and busy services glow.
+- **Crashes are fires**, with an optional notification.
+- **Antennas** mark services that other devices can reach.
+- **Boarded-up buildings** are dev servers nobody has used for a day.
+
+It all stays on your machine: no account, no telemetry, and the page loads nothing from the
+internet.
+
+### See why something crashed, and start it again
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/fire-dark.png">
+  <img src="docs/fire-light.png" alt="Details of a burning building: it exited with code 1, with its last CPU, memory and folder, and a command to copy that starts it again.">
+</picture>
+
+### Look back at the last 7 days
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/history-dark.png">
+  <img src="docs/history-light.png" alt="A history panel listing when each service started, stopped or crashed, grouped by day.">
+</picture>
+
+### Or stay in the terminal
 
 ```
 $ port-city
@@ -13,8 +44,7 @@ PORT  PROCESS                PID     UPTIME       CPU  MEMORY  ADDRESS          
 8000  Python                 5120    01:15:40     2%   64 MB   127.0.0.1         node (web-shop)        /code/api
 ```
 
-`port-city serve` draws the same data as a city in your browser: services are buildings,
-open connections are roads and crashes are fires.
+The pictures show invented services.
 
 ## Requirements
 
@@ -218,6 +248,7 @@ blood test
 | `launch.blood` | Works out how a service was started |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
+| `docs/` | The pictures above |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |
 | `install.sh` | Builds and installs the command |
 | `*_tests.blood` | Tests |
