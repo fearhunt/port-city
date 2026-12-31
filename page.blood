@@ -77,14 +77,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .lot svg * { pointer-events: visiblePainted; }
 button.lot svg * { cursor: pointer; }
 button.lot:hover svg { transform: translateY(-5px); }
-.lot .l { fill: color-mix(in srgb, var(--c) 78%, #000); }
-.lot .r { fill: color-mix(in srgb, var(--c) 96%, #000); }
-.lot .t { fill: color-mix(in srgb, var(--c) 62%, #fff); }
-.lot .edge { stroke: color-mix(in srgb, var(--c) 40%, var(--ink)); stroke-width: 1; stroke-linejoin: round; }
-.lot .w { fill: var(--glass); }
-.lot .w.lit { fill: var(--lit); }
-.lot.burning { --c: #5a4a44 !important; }
-.lot.burning .w { fill: #ff7a2e; }
+:is(.lot, .pic) .l { fill: color-mix(in srgb, var(--c) 78%, #000); }
+:is(.lot, .pic) .r { fill: color-mix(in srgb, var(--c) 96%, #000); }
+:is(.lot, .pic) .t { fill: color-mix(in srgb, var(--c) 62%, #fff); }
+:is(.lot, .pic) .edge { stroke: color-mix(in srgb, var(--c) 40%, var(--ink)); stroke-width: 1; stroke-linejoin: round; }
+:is(.lot, .pic) .w { fill: var(--glass); }
+:is(.lot, .pic) .w.lit { fill: var(--lit); }
+.burning { --c: #5a4a44 !important; }
+.burning .w { fill: #ff7a2e; }
 .flame, .smoke { transform-box: fill-box; transform-origin: 50% 100%; }
 .flame { animation: flicker .9s ease-in-out infinite alternate; }
 .flame.b { animation-duration: .7s; animation-delay: -.3s; }
@@ -94,11 +94,12 @@ button.lot:hover svg { transform: translateY(-5px); }
 @keyframes flicker { from { transform: scale(1, .82); } to { transform: scale(.9, 1.12); } }
 @keyframes rise { from { transform: translateY(0) scale(.6); opacity: .45; } to { transform: translateY(-34px) scale(1.7); opacity: 0; } }
 .lot.burning .tag { border-color: var(--bad); }
-#fires { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+#fires { display: flex; align-items: center; gap: 6px; border-color: var(--bad); color: var(--bad); font-weight: 600; }
+#fires svg { width: 18px; height: 18px; overflow: visible; }
 #crash { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 6px; }
 #crash p { margin: 0 0 8px; }
 #crash[hidden], #fires[hidden] { display: none; }
-.lot.forgotten :is(.l, .r, .t, .w) { filter: saturate(.25); }
+.forgotten :is(.l, .r, .t, .w) { filter: saturate(.25); }
 .board { stroke: #e2b878; stroke-width: 4.5; }
 .lot.forgotten .tag { border-style: dashed; }
 .lot.forgotten:not(.selected) .tag, .lot.forgotten:not(.selected) .tag i { color: var(--soft); }
@@ -119,12 +120,12 @@ button.lot:hover svg { transform: translateY(-5px); }
 #logs { min-height: 112px; } /* what comes below stays put while the server is asked */
 #logs [hidden] { display: none; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
-.lot.burning .glow { opacity: 0; }
+.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
 .wave { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
 .tag i { flex: none; font-style: normal; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
 .lot.selected .tag i { color: inherit; }
-.lot .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
+:is(.lot, .pic) .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
 .lot.selected .halo { opacity: 1; }
 .lot:focus-visible .halo { opacity: 1; stroke-dasharray: none; stroke-width: 4; }
 .tag { position: absolute; left: 32px; top: 47px; width: max-content; transform: translateX(-50%); display: flex; gap: 5px; max-width: 134px; padding: 1px 8px; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 12px; pointer-events: auto; }
@@ -135,12 +136,21 @@ button.lot:hover svg { transform: translateY(-5px); }
 .visitor .tag { top: 37px; font-size: 11px; color: var(--soft); border-style: dashed; }
 
 #empty { position: absolute; inset: 40% 16px auto; text-align: center; font-size: 18px; color: var(--soft); }
-#legend { display: flex; flex-wrap: wrap; gap: 2px 22px; padding: 7px 16px; background: var(--card); border-top: 1px solid var(--line); font-size: 12.5px; }
-#legend[hidden] { display: none; }
-#legend p { margin: 0; }
 .side-panel { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px #0003; cursor: auto; right: 12px; top: 12px; bottom: 12px; width: 340px; overflow: auto; padding: 16px; overflow-wrap: anywhere; touch-action: auto; transition: transform .28s cubic-bezier(.2,.8,.2,1), opacity .2s, visibility .28s; }
 .side-panel.closed { transform: translateX(24px); opacity: 0; visibility: hidden; }
 .side-panel h2 { margin: 0 40px 2px 0; font-size: 22px; line-height: 1.2; }
+#legend { right: auto; left: 12px; bottom: auto; width: 292px; max-height: calc(100% - 24px); padding: 6px 14px; }
+#legend.closed { transform: translateX(-24px); }
+#legend li { justify-content: flex-start; align-items: center; gap: 12px; padding: 4px 0; font-size: 12.5px; line-height: 1.3; color: var(--soft); }
+#legend li:first-child { border-top: 0; }
+#legend p { margin: 0; }
+#legend strong { display: block; color: var(--ink); font-size: 13.5px; }
+.pic { flex: none; width: 54px; height: 50px; overflow: visible; }
+.pic .smoke { display: none; }
+.pic .glow { transform: scale(.82); filter: blur(5px); }
+.pic .road { stroke-width: 7; }
+.pic .dot { fill: var(--car); }
+.growing { overflow: clip; }
 #panel h2 b { font-family: ui-monospace, Menlo, monospace; color: var(--accent); }
 #close, #history-close { position: absolute; right: 10px; top: 10px; }
 #where { margin: 0 0 12px; color: var(--soft); }
@@ -156,7 +166,8 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
 @media (max-width: 720px) {
   header { padding: 8px 10px; }
   .side-panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 58%; }
-  .side-panel.closed { transform: translateY(24px); }
+  .side-panel.closed, #legend.closed { transform: translateY(24px); }
+  #legend { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 58%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before { transition: none !important; animation: none !important; }
@@ -168,13 +179,13 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
 <header>
   <h1>Port <span>City</span></h1>
   <div id="status">Connecting…</div>
-  <button class="tool" id="fires" hidden></button>
+  <button class="tool" id="fires" hidden><span id="fires-count"></span></button>
   <div class="tools">
     <button class="tool" id="out" aria-label="Zoom out">−</button>
     <button class="tool" id="in" aria-label="Zoom in">+</button>
     <button class="tool" id="fit">Fit city</button>
     <button class="tool" id="history-open" aria-expanded="false" aria-controls="history">History</button>
-    <button class="tool" id="key" aria-expanded="true" aria-controls="legend">Legend</button>
+    <button class="tool" id="key" aria-expanded="false" aria-controls="legend">Legend</button>
   </div>
 </header>
 <main id="stage" tabindex="-1" aria-label="City map. Drag or use the arrow keys to move, plus and minus to zoom.">
@@ -230,17 +241,19 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <h2>History</h2>
     <div id="events"></div>
   </aside>
+  <aside id="legend" class="side-panel closed" aria-label="Legend">
+    <ul>
+      <li data-pic="building"><p><strong>Building</strong>A service. Each floor is one process, 8 at most.</p></li>
+      <li data-pic="windows"><p><strong>Lit windows</strong>Open connections from this machine, one window each.</p></li>
+      <li data-pic="road"><p><strong>Road</strong>Who is connected to whom. Wider means more connections.</p></li>
+      <li data-pic="glow"><p><strong>Glow</strong>Using CPU. 100% is one full core.</p></li>
+      <li data-pic="antenna"><p><strong>Antenna</strong>Other devices can reach it, unless a firewall stops them.</p></li>
+      <li data-pic="fire"><p><strong>Fire</strong>It crashed. It burns until its port is used again or you put it out.</p></li>
+      <li data-pic="boards"><p><strong>Boarded up</strong>One of your repos' servers, with no connections seen for a day.</p></li>
+      <li data-pic="visitor"><p><strong>Small figure</strong>An app that connects to a service but is not one.</p></li>
+    </ul>
+  </aside>
 </main>
-<footer id="legend">
-    <p><strong>Building</strong>: a service. Each floor is one process sharing the port (8 at most).</p>
-    <p><strong>Lit windows</strong>: open connections from this machine, one each until all are lit.</p>
-    <p><strong>Road</strong>: open connections between two. Wider and busier means more.</p>
-    <p><strong>Glow</strong>: CPU in use. The number shows from 10%, where 100% is one core.</p>
-    <p><strong>Antenna</strong>: accepts connections from other devices, unless a firewall stops them.</p>
-    <p><strong>Fire</strong>: a service that crashed. It burns until its port is used again or you put it out.</p>
-    <p><strong>Boarded up</strong>: a server from one of your repos with no connections seen for a day or more.</p>
-    <p><strong>Small marker</strong>: a client that is not a service.</p>
-</footer>
 <script>
 "use strict";
 const HW = 100, HH = 56, BLOCK = 2.3;
@@ -421,12 +434,22 @@ function drawAntenna(svg, h) {
 // Flames on a roof at height `h`.
 function drawFire(svg, h) {
   for (const [cls, x] of [["", -4], ["b", 6]]) el("ellipse", { class: "smoke " + cls, cx: x, cy: -h - 30, rx: 8, ry: 6 }, svg);
-  const flame = (cls, x, y, w, t, fill) =>
-    el("path", { class: "flame " + cls, fill, d: `M${x - w},${y} C${x - w * 1.3},${y - t * .45} ${x - w * .2},${y - t * .5} ${x},${y - t} C${x + w * .3},${y - t * .55} ${x + w * 1.3},${y - t * .4} ${x + w},${y} Q${x},${y + w * .6} ${x - w},${y}Z` }, svg);
-  flame("b", -12, -h, 8, 24, "#e8481f");
-  flame("c", 12, -h, 8, 27, "#e8481f");
-  flame("", 0, -h + 5, 11, 38, "#ff7a2e");
-  flame("b", 0, -h + 6, 6, 20, "#ffd35c");
+  drawFlames(svg, h);
+}
+
+// Class, x, height above the roof, half width, length and colour of each flame.
+const FLAMES = [["b", -12, 0, 8, 24, "#e8481f"], ["c", 12, 0, 8, 27, "#e8481f"], ["", 0, 5, 11, 38, "#ff7a2e"], ["b", 0, 6, 6, 20, "#ffd35c"]];
+const flamePath = (x, y, w, t) => `M${x - w},${y} C${x - w * 1.3},${y - t * .45} ${x - w * .2},${y - t * .5} ${x},${y - t} C${x + w * .3},${y - t * .55} ${x + w * 1.3},${y - t * .4} ${x + w},${y} Q${x},${y + w * .6} ${x - w},${y}Z`;
+function drawFlames(svg, h) {
+  for (const [cls, x, y, w, t, fill] of FLAMES) el("path", { class: "flame " + cls, fill, d: flamePath(x, y - h, w, t) }, svg);
+}
+
+// The tab's icon, with the same flames in front while something burns.
+const tabIcon = document.querySelector("link[rel=icon]"), calmIcon = tabIcon.href;
+const burningIcon = calmIcon.replace(/%3C\/svg%3E$/i, encodeURIComponent(`<g transform="translate(42 54) scale(1.05)">${FLAMES.map(([, x, y, w, t, fill]) => `<path fill="${fill}" d="${flamePath(x, y, w, t)}"/>`).join("")}</g></svg>`));
+function setTabIcon(burns) {
+  const icon = burns ? burningIcon : calmIcon;
+  if (tabIcon.href !== icon) tabIcon.href = icon;
 }
 
 function drawVisitor(item) {
@@ -540,8 +563,9 @@ function render(city) {
   setText($("status"), `${plural(count, "service")} · ${plural(links.size, "road")}${quiet ? " · " + quiet + " forgotten" : ""}`);
   burning = [...want].filter(([, entry]) => entry.fire).map(([key]) => key);
   $("fires").hidden = !burning.length;
-  setText($("fires"), "🔥 " + plural(burning.length, "fire"));
-  document.title = burning.length ? "🔥 " + burning.length + " · Port City" : "Port City";
+  setText($("fires-count"), plural(burning.length, "fire"));
+  document.title = burning.length ? plural(burning.length, "fire") + " · Port City" : "Port City";
+  setTabIcon(burning.length > 0);
   $("empty").hidden = want.size > 0;
   if (selected) fillPanel();
   if (first && want.size) { first = false; fit(); }
@@ -638,6 +662,7 @@ function resetLaunch(service) {
   const pid = service.repo ? service.pids[0] : 0;
   if (pid === launchPid) return;
   launchPid = pid;
+  settle($("launch"));
   $("launch").hidden = !pid;
   fillLaunch("", LAUNCH_NOTE);
 }
@@ -660,8 +685,8 @@ async function showLaunch() {
     }
   } catch { note = "Lost contact with port-city."; }
   if (pid !== launchPid) return;
-  fillLaunch(text, note);
-  if (text) $("launch-copy").focus();
+  grow($("launch"), () => fillLaunch(text, note));
+  if (text) $("launch-copy").focus({ preventScroll: true });
 }
 
 // Logs stay hidden until asked for, like the start command. The server is asked by number only:
@@ -678,6 +703,7 @@ async function resetLogs(service, burnt) {
   logsPid = pid;
   logsFiles = [];
   const asked = ++logsAsked;
+  settle($("logs"));
   $("logs-view").hidden = $("logs-show").hidden = true;
   forgetLogText();
   setText($("logs-note"), "");
@@ -723,26 +749,52 @@ async function showLogs() {
     }
   } catch { note = "Lost contact with port-city."; }
   if (asked !== logsAsked) return;
-  const first = !$("logs-show").hidden;
-  $("logs-view").hidden = !tail && first;
-  $("logs-show").hidden = !!tail || !first;
-  setText($("logs-path"), tail ? tail.path : "");
-  const pre = $("logs-text");
-  pre.textContent = tail ? tail.text : "";
-  pre.hidden = !pre.textContent;
-  setText($("logs-note"), tail ? tail.note : note);
+  const first = !$("logs-show").hidden, pre = $("logs-text");
+  const fill = () => {
+    $("logs-view").hidden = !tail && first;
+    $("logs-show").hidden = !!tail || !first;
+    setText($("logs-path"), tail ? tail.path : "");
+    pre.textContent = tail ? tail.text : "";
+    pre.hidden = !pre.textContent;
+    setText($("logs-note"), tail ? tail.note : note);
+  };
+  if (first) grow($("logs"), fill); else fill();
   pre.scrollTop = pre.scrollHeight;
   if (first && tail) (pre.hidden ? $("logs-refresh") : pre).focus({ preventScroll: true });
-  if (!pre.hidden) $("logs-refresh").scrollIntoView({ block: "nearest" });
 }
 
 function hideLogs() {
   logsAsked++; // an answer still on its way is not wanted any more
-  $("logs-view").hidden = true;
-  $("logs-show").hidden = false;
-  forgetLogText();
-  setText($("logs-note"), LOGS_NOTE);
-  $("logs-show").focus();
+  grow($("logs"), () => {
+    $("logs-view").hidden = true;
+    $("logs-show").hidden = false;
+    forgetLogText();
+    setText($("logs-note"), LOGS_NOTE);
+  });
+  $("logs-show").focus({ preventScroll: true });
+}
+
+// Makes a change to a section of the panel and lets its height follow smoothly, scrolling along
+// so that its end stays in view.
+function grow(section, change) {
+  const from = section.offsetHeight; // in the middle of an earlier change, where that had got to
+  settle(section);
+  change();
+  const to = section.offsetHeight;
+  const follow = () => {
+    const over = section.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom + 16;
+    if (to > from && over > 0) panel.scrollTop += over;
+  };
+  if (still.matches || from === to) return follow();
+  section.classList.add("growing");
+  const motion = section.animate({ height: [from + "px", to + "px"] }, { duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)" });
+  motion.onfinish = () => { section.classList.remove("growing"); follow(); };
+  const step = () => { if (motion.playState === "running") { follow(); requestAnimationFrame(step); } };
+  step();
+}
+function settle(section) {
+  for (const a of section.getAnimations()) a.cancel();
+  section.classList.remove("growing");
 }
 
 // The open panel turns to another building: only its title moves, the rest just changes.
@@ -764,6 +816,7 @@ function select(key) {
   last = items.get(key).data.service;
   fillPanel();
   showHistory(false);
+  if (narrow()) legend(false);
   panel.classList.remove("closed");
   mark();
   reveal(items.get(key));
@@ -831,7 +884,7 @@ function fillPanel() {
 const historyOpen = () => !$("history").classList.contains("closed");
 function showHistory(open) {
   if (open === historyOpen()) return;
-  if (open) { close(); loadHistory(); }
+  if (open) { close(); loadHistory(); if (narrow()) legend(false); }
   const inside = $("history").contains(document.activeElement);
   $("history").classList.toggle("closed", !open);
   $("history-open").setAttribute("aria-expanded", open);
@@ -897,7 +950,9 @@ function bounds(list) {
 }
 function fit() {
   if (!blocks.size) return;
-  const W = stage.clientWidth, H = stage.clientHeight;
+  // Beside the legend rather than under it.
+  const left = legendOpen() && !narrow() ? 304 : 0;
+  const W = stage.clientWidth - left, H = stage.clientHeight;
   const all = [...blocks.values()];
   let box = bounds(all);
   let s = Math.min((W - 32) / (box.r - box.l), (H - 32) / (box.b - box.t), 1.35);
@@ -908,7 +963,7 @@ function fit() {
     if (repos.length) box = bounds(repos);
   }
   cam.s = s;
-  cam.x = W / 2 - (box.l + box.r) / 2 * s;
+  cam.x = left + W / 2 - (box.l + box.r) / 2 * s;
   cam.y = H / 2 - (box.t + box.b) / 2 * s;
   moved = false;
   apply();
@@ -924,9 +979,9 @@ function zoom(factor, x = stage.clientWidth / 2, y = stage.clientHeight / 2) {
 function pan(dx, dy) { cam.x += dx; cam.y += dy; moved = true; apply(); }
 // Moves just enough to bring a building out from under the edge or the panel.
 function reveal(item) {
-  const narrow = innerWidth <= 720, open = !panel.classList.contains("closed") || historyOpen();
-  const right = stage.clientWidth - (open && !narrow ? 364 : 0);
-  const bottom = stage.clientHeight * (open && narrow ? .4 : 1);
+  const small = narrow(), open = !panel.classList.contains("closed") || historyOpen();
+  const right = stage.clientWidth - (open && !small ? 364 : 0);
+  const bottom = stage.clientHeight * (open && small ? .4 : 1);
   const at = iso(item.u, item.v);
   const x = cam.x + at.x * cam.s, y = cam.y + at.y * cam.s;
   const dx = x < 90 ? 90 - x : x > right - 90 ? right - 90 - x : 0;
@@ -973,7 +1028,7 @@ $("close").onclick = close;
 // Each press goes to the next fire.
 $("fires").onclick = () => select(burning[(burning.indexOf(selected) + 1) % burning.length]);
 $("launch-show").onclick = showLaunch;
-$("launch-hide").onclick = () => { fillLaunch("", LAUNCH_NOTE); $("launch-show").focus(); };
+$("launch-hide").onclick = () => { grow($("launch"), () => fillLaunch("", LAUNCH_NOTE)); $("launch-show").focus({ preventScroll: true }); };
 $("launch-copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("launch-text").textContent); setText($("launch-note"), "Copied. Paste it into your terminal."); }
   catch { getSelection().selectAllChildren($("launch-text")); setText($("launch-note"), "Could not copy it, so it is selected: press ⌘C."); }
@@ -988,12 +1043,49 @@ $("dismiss").onclick = () => {
   close();
   render(latest);
 };
+const narrow = () => innerWidth <= 720;
+const legendOpen = () => !$("legend").classList.contains("closed");
 function legend(open) {
-  $("legend").hidden = !open;
+  // On a small screen there is room for one panel.
+  if (open && narrow()) { close(); showHistory(false); }
+  $("legend").classList.toggle("closed", !open);
   $("key").setAttribute("aria-expanded", open);
 }
-$("key").onclick = () => legend($("legend").hidden);
-if (innerWidth <= 720) legend(false);
+// The legend is drawn like the city, so its pictures are always the real thing.
+function drawLegend() {
+  const pics = {
+    building: item => drawBuilding(item, 3, 0),
+    windows: item => drawBuilding(item, 2, 5),
+    road: ({ svg }) => {
+      el("path", { class: "road", d: "M-36,-32 L0,-14 L36,-32" }, svg);
+      for (const [cx, cy] of [[-20, -24], [16, -22]]) el("ellipse", { class: "dot", cx, cy, rx: 4.5, ry: 4.5 }, svg);
+    },
+    glow: item => drawBuilding(item, 1, 0),
+    antenna: item => drawBuilding(item, 1, 0, false, false, true),
+    fire: item => drawBuilding(item, 1, 0, false, true),
+    boards: item => drawBuilding(item, 1, 0, false, false, false, true),
+    visitor: drawVisitor,
+  };
+  const looks = { fire: " burning", boards: " forgotten" };
+  for (const row of $("legend").querySelectorAll("li")) {
+    const name = row.dataset.pic;
+    const svg = el("svg", { class: "pic" + (looks[name] || ""), viewBox: "-46 -62 92 86", "aria-hidden": "true" });
+    svg.style.setProperty("--c", name === "visitor" ? "var(--vis)" : REPO_COLORS[0]);
+    if (name === "glow") svg.style.setProperty("--heat", .9);
+    pics[name]({ svg, shape: "" });
+    row.prepend(svg);
+  }
+}
+drawLegend();
+drawFlames($("fires").insertBefore(el("svg", { viewBox: "-24 -35 48 48", "aria-hidden": "true" }), $("fires-count")), 0);
+$("key").onclick = () => {
+  legend(!legendOpen());
+  try { localStorage.setItem("legend", legendOpen() ? "open" : "closed"); } catch { } // private window
+};
+// Open on a first visit; after that, as it was left.
+let legendWas = null;
+try { legendWas = localStorage.getItem("legend"); } catch { }
+if (!narrow() && legendWas !== "closed") legend(true);
 addEventListener("resize", () => { if (!moved) fit(); });
 
 // ---- polling: one request at a time, none while hidden ----
