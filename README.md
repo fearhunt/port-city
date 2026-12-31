@@ -81,3 +81,7 @@ blood test
 | `services.blood` | Finds services and parses `lsof` and `ps` |
 | `table.blood` | Table output |
 | `services_tests.blood` | Tests |
+
+## License
+
+[MIT](LICENSE)
