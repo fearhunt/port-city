@@ -116,7 +116,8 @@ button.lot:hover svg { transform: translateY(-5px); }
 #logs-path { margin: 6px 0; font: 12px/1.45 ui-monospace, Menlo, monospace; }
 #logs pre { margin: 0 0 8px; padding: 8px 10px; max-height: min(280px, 32vh); overflow: auto; background: var(--sky); border-radius: 6px; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
 #logs-note { margin: 6px 0 0; color: var(--soft); font-size: 12.5px; }
-#logs[hidden], #logs [hidden] { display: none; }
+#logs { min-height: 112px; } /* what comes below stays put while the server is asked */
+#logs [hidden] { display: none; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
 .lot.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
@@ -206,16 +207,18 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
       <button class="tool" id="launch-show">Show command</button>
       <pre id="launch-text" hidden></pre>
       <button class="tool" id="launch-copy" hidden>Copy</button>
+      <button class="tool" id="launch-hide" hidden>Hide command</button>
       <p id="launch-note" role="status"></p>
     </div>
-    <div id="logs" hidden>
+    <div id="logs">
       <h3>Logs</h3>
-      <button class="tool" id="logs-show" hidden>Show logs</button>
+      <button class="tool" id="logs-show">Show logs</button>
       <div id="logs-view" hidden>
         <select id="logs-file" aria-label="Log file" hidden></select>
         <p id="logs-path"></p>
         <pre id="logs-text" tabindex="0" aria-label="Last lines of the log" hidden></pre>
         <button class="tool" id="logs-refresh">Refresh</button>
+        <button class="tool" id="logs-hide">Hide logs</button>
       </div>
       <p id="logs-note" role="status"></p>
     </div>
@@ -636,10 +639,13 @@ function resetLaunch(service) {
   if (pid === launchPid) return;
   launchPid = pid;
   $("launch").hidden = !pid;
-  $("launch-show").hidden = false;
-  $("launch-text").hidden = $("launch-copy").hidden = true;
-  $("launch-text").textContent = "";
-  setText($("launch-note"), LAUNCH_NOTE);
+  fillLaunch("", LAUNCH_NOTE);
+}
+function fillLaunch(text, note) {
+  $("launch-text").textContent = text;
+  $("launch-text").hidden = $("launch-copy").hidden = $("launch-hide").hidden = !text;
+  $("launch-show").hidden = !!text;
+  setText($("launch-note"), note);
 }
 const quote = s => /^[\w\-./:=@%+,]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'";
 async function showLaunch() {
@@ -654,10 +660,7 @@ async function showLaunch() {
     }
   } catch { note = "Lost contact with port-city."; }
   if (pid !== launchPid) return;
-  $("launch-text").textContent = text;
-  $("launch-text").hidden = $("launch-copy").hidden = !text;
-  $("launch-show").hidden = !!text;
-  setText($("launch-note"), note);
+  fillLaunch(text, note);
   if (text) $("launch-copy").focus();
 }
 
@@ -675,16 +678,17 @@ async function resetLogs(service, burnt) {
   logsPid = pid;
   logsFiles = [];
   const asked = ++logsAsked;
-  $("logs").hidden = $("logs-show").hidden = $("logs-view").hidden = true;
+  $("logs-view").hidden = $("logs-show").hidden = true;
   forgetLogText();
+  setText($("logs-note"), "");
   let list = null;
   try { list = await ask("/api/logs/" + pid); } catch { } // the poll says when the server is away
-  if (asked !== logsAsked || !list) return;
+  if (asked !== logsAsked) return;
+  if (!list) return setText($("logs-note"), "Its logs are not known.");
   logsFiles = list.files;
   const none = !logsFiles.length;
-  $("logs").hidden = none && !service.repo;
   $("logs-show").hidden = none;
-  setText($("logs-note"), !none ? LOGS_NOTE : burnt ? "It wrote to no log file, so there is nothing to show." : "It writes to no log file, so there is nothing to show. A dev server's output usually goes to its terminal.");
+  setText($("logs-note"), !none ? LOGS_NOTE : burnt ? "It wrote to no log file, so there is nothing to show." : !service.repo ? "It writes to no log file, so there is nothing to show." : "It writes to no log file, so there is nothing to show. A dev server's output usually goes to its terminal.");
 }
 // Log text does not stay in the page once it is out of sight.
 function forgetLogText() {
@@ -732,8 +736,26 @@ async function showLogs() {
   if (!pre.hidden) $("logs-refresh").scrollIntoView({ block: "nearest" });
 }
 
+function hideLogs() {
+  logsAsked++; // an answer still on its way is not wanted any more
+  $("logs-view").hidden = true;
+  $("logs-show").hidden = false;
+  forgetLogText();
+  setText($("logs-note"), LOGS_NOTE);
+  $("logs-show").focus();
+}
+
+// The open panel turns to another building: only its title moves, the rest just changes.
+function turnPanel() {
+  panel.scrollTop = 0;
+  const title = panel.querySelector("h2");
+  for (const a of title.getAnimations()) a.cancel();
+  title.animate(still.matches ? { opacity: [.3, 1] } : { opacity: [.3, 1], transform: ["translateY(6px)", "none"] }, { duration: 180, easing: "ease-out" });
+}
+
 let shown = "", last = null;
 function select(key) {
+  if (key !== selected && !panel.classList.contains("closed")) turnPanel();
   const before = items.get(selected);
   if (before) before.node.classList.remove("selected");
   selected = key;
@@ -951,12 +973,14 @@ $("close").onclick = close;
 // Each press goes to the next fire.
 $("fires").onclick = () => select(burning[(burning.indexOf(selected) + 1) % burning.length]);
 $("launch-show").onclick = showLaunch;
+$("launch-hide").onclick = () => { fillLaunch("", LAUNCH_NOTE); $("launch-show").focus(); };
 $("launch-copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("launch-text").textContent); setText($("launch-note"), "Copied. Paste it into your terminal."); }
   catch { getSelection().selectAllChildren($("launch-text")); setText($("launch-note"), "Could not copy it, so it is selected: press ⌘C."); }
 };
 $("logs-show").onclick = $("logs-refresh").onclick = showLogs;
 $("logs-file").onchange = showLogs;
+$("logs-hide").onclick = hideLogs;
 $("dismiss").onclick = () => {
   const item = items.get(selected);
   if (!item || !item.data.fire) return;
