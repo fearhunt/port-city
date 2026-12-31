@@ -1,0 +1,5 @@
+Package {
+    name: "port_city"
+    version: "0.1.0"
+    entry: "port_city.main"
+}

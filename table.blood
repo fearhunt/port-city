@@ -1,0 +1,51 @@
+namespace port_city
+
+/// The services as an aligned table with a header.
+pub fn render(services: Vec<Service>) -> str {
+    let rows: Vec<Vec<str>> = [["PORT", "PROCESS", "PID", "UPTIME", "ADDRESS", "REPO"]]
+    for s in services {
+        let pid = "${s.pids[0]}"
+        if s.pids.len() > 1 {
+            pid.push(" +${s.pids.len() - 1}")
+        }
+        rows.push([
+            "${s.port}",
+            s.process.clone(),
+            pid,
+            or_dash(s.uptime),
+            std.text.join(s.addresses, ", "),
+            or_dash(s.repo),
+        ])
+    }
+    let widths: Vec<u64> = Vec.filled(6, 0)
+    for row in rows {
+        for i in 0..row.len() {
+            widths[i] = std.num.max(widths[i], width(row[i]))
+        }
+    }
+    let out = ""
+    for row in rows {
+        for i in 0..row.len() {
+            out.push(row[i])
+            if i + 1 < row.len() {
+                for _ in 0..widths[i] - width(row[i]) + 2 {
+                    out.push(" ")
+                }
+            }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+fn or_dash(s: str) -> str {
+    if s.is_empty() { "-" } else { s.clone() }
+}
+
+fn width(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() {
+        n += 1
+    }
+    n
+}

@@ -1,0 +1,176 @@
+namespace port_city
+
+/// One program listening on one port. Later this is a building in the city.
+@derive(std.Json)
+pub struct Service {
+    pub port: u64
+    /// Every address it listens on, such as `127.0.0.1` or `*`.
+    pub addresses: Vec<str>
+    pub process: str
+    /// Lowest first; more than one when workers share the socket.
+    pub pids: Vec<u64>
+    /// Time since start as `ps` prints it, `[[dd-]hh:]mm:ss`.
+    pub uptime: str
+    pub cwd: str
+    /// Root of the git checkout holding `cwd`, or empty.
+    pub repo: str
+}
+
+/// What `ps` knows about a process.
+pub struct Proc {
+    pub uptime: str
+    pub name: str
+}
+
+/// Asks the machine for every listening TCP service this user may see.
+pub fn survey() -> Vec<Service> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let services = parse_listeners(capture("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"])?)
+    if services.is_empty() {
+        return services
+    }
+    let ids: Vec<str> = []
+    for s in services {
+        ids.push("${s.pids[0]}")
+    }
+    let pids = std.text.join(ids, ",")
+    let procs = parse_ps(capture("ps", ["-o", "pid=,etime=,comm=", "-p", pids.clone()])?)
+    let cwds = parse_cwds(capture("lsof", ["-a", "-p", pids, "-d", "cwd", "-Fpn"])?)
+    for s in mut services {
+        let pid = s.pids[0]
+        if procs.get_view(pid) is .Some(p) {
+            s.process = p.name.clone()
+            s.uptime = p.uptime.clone()
+        }
+        if cwds.get_view(pid) is .Some(dir) {
+            s.cwd = dir.to_owned()
+            s.repo = find_repo(s.cwd)
+        }
+    }
+    services
+}
+
+/// Runs a program for its stdout. The exit code is ignored: `lsof` exits 1 when it finds
+/// nothing, and also when just one of the pids asked for has since exited.
+fn capture(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    std.sys.Process.run_status(cmd)?.stdout
+}
+
+/// Reads `lsof -Fpcn` output into services sorted by port. Processes with the same name on
+/// the same port are one service.
+pub fn parse_listeners(out: str) -> Vec<Service> {
+    let services: Vec<Service> = []
+    let pid: u64 = 0
+    let name = ""
+    for line in out.lines() {
+        if line.is_empty() {
+            continue
+        }
+        let value = line[1..line.len()]
+        if line.starts_with("p") {
+            pid = std.num.parse_u64(value) ?? 0
+        } else if line.starts_with("c") {
+            name = value.clone()
+        } else if line.starts_with("n") {
+            if split_address(value) is .Some(at) {
+                add_listener(mut services, at.port, at.host, name, pid)
+            }
+        }
+    }
+    for s in mut services {
+        s.pids.sort()
+    }
+    std.sort.sort_by_key(mut services) { s => s.port }
+    services
+}
+
+fn add_listener(mut services: Vec<Service>, port: u64, host: str, name: str, pid: u64) {
+    for s in mut services {
+        if s.port == port && s.process == name {
+            if !s.pids.contains(pid) {
+                s.pids.push(pid)
+            }
+            if !s.addresses.contains(host) {
+                s.addresses.push(host.clone())
+            }
+            return
+        }
+    }
+    services.push(Service {
+        port: port
+        addresses: [host.clone()]
+        process: name.clone()
+        pids: [pid]
+        uptime: ""
+        cwd: ""
+        repo: ""
+    })
+}
+
+pub struct Address {
+    pub host: str
+    pub port: u64
+}
+
+/// Splits `127.0.0.1:80`, `*:5000` or `[::1]:6379` at the last colon.
+pub fn split_address(s: str) -> Option<Address> {
+    let parts = s.split(":")
+    if parts.len() < 2 {
+        return .None
+    }
+    let tail = parts[parts.len() - 1].clone()
+    let port = std.num.parse_u64(tail) ?? 0
+    if port == 0 {
+        return .None
+    }
+    .Some(Address { host: s[0..s.len() - tail.len() - 1].clone(), port: port })
+}
+
+/// Reads `ps -o pid=,etime=,comm=`. `comm` is a path that may contain spaces.
+pub fn parse_ps(out: str) -> Map<u64, Proc> {
+    let procs: Map<u64, Proc> = Map.new()
+    for line in out.lines() {
+        let row = line.trim()
+        let a = row.find(" ") ?? row.len()
+        let rest = row[a..row.len()].trim()
+        let b = rest.find(" ") ?? rest.len()
+        let parts = rest[b..rest.len()].trim().split("/")
+        let pid = std.num.parse_u64(row[0..a]) ?? 0
+        let name = parts[parts.len() - 1].clone()
+        if pid != 0 && !name.is_empty() {
+            procs.insert(pid, Proc { uptime: rest[0..b].clone(), name: name })
+        }
+    }
+    procs
+}
+
+/// Reads `lsof -d cwd -Fpn` into working directories by pid.
+pub fn parse_cwds(out: str) -> Map<u64, str> {
+    let cwds: Map<u64, str> = Map.new()
+    let pid: u64 = 0
+    for line in out.lines() {
+        if line.starts_with("p") {
+            pid = std.num.parse_u64(line[1..line.len()]) ?? 0
+        } else if line.starts_with("n") {
+            cwds.insert(pid, line[1..line.len()].clone())
+        }
+    }
+    cwds
+}
+
+/// The nearest directory at or above `dir` with a `.git` in it (a file in a worktree), or
+/// empty. Homebrew's own checkout is not the repo of the services it installs.
+pub fn find_repo(dir: str) -> str needs { std.sys.Fs } {
+    let at = dir.clone()
+    while at.starts_with("/") && at != "/" {
+        if at == "/opt/homebrew" || at == "/usr/local/Homebrew" {
+            return ""
+        }
+        if std.sys.Fs.exists(std.path.join(at, ".git")) ?? false {
+            return at
+        }
+        at = std.path.parent(at) ?? "/"
+    }
+    ""
+}

@@ -1,0 +1,63 @@
+namespace port_city
+
+test "workers sharing a port are one service, sorted by port" {
+    let got = parse_listeners("p20\ncredis\nf6\nn127.0.0.1:6379\nf7\nn[::1]:6379\np12\ncnginx\nf6\nn*:80\np11\ncnginx\nf6\nn*:80\n")
+    assert got.len() == 2
+    assert got[0].port == 80
+    assert got[0].pids == [11, 12]
+    assert got[0].addresses == ["*"]
+    assert got[1].process == "redis"
+    assert got[1].addresses == ["127.0.0.1", "[::1]"]
+}
+
+test "different programs on one port stay separate" {
+    assert parse_listeners("p1\nca\nn*:80\np2\ncb\nn[::1]:80\n").len() == 2
+}
+
+test "no lsof output is no services" {
+    assert parse_listeners("").is_empty()
+}
+
+test "addresses without a port are skipped" {
+    assert split_address("nothing").is_none()
+    assert split_address("*:*").is_none()
+}
+
+test "ps names keep spaces and lose their directory" {
+    let procs = parse_ps("  563 05-04:03:02 nginx\n4242    01:02 /Applications/My App.app/MacOS/App Helper\n")
+    assert procs.len() == 2
+    let app = procs.get(4242)?
+    assert app.name == "App Helper"
+    assert app.uptime == "01:02"
+}
+
+test "working directories by pid" {
+    let cwds = parse_cwds("p5\nfcwd\nn/a b/c\np6\nfcwd\nn/\n")
+    assert cwds.get(5)? == "/a b/c"
+    assert cwds.get(6)? == "/"
+}
+
+test "repo is the nearest parent with .git, but never homebrew" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/code/app/.git")?
+        std.sys.Fs.make_dir_all("/code/app/src/deep")?
+        std.sys.Fs.make_dir_all("/opt/homebrew/.git")?
+        std.sys.Fs.make_dir_all("/opt/homebrew/var")?
+        assert find_repo("/code/app/src/deep") == "/code/app"
+        assert find_repo("/code") == ""
+        assert find_repo("/") == ""
+        assert find_repo("/opt/homebrew/var") == ""
+    }
+}
+
+test "table columns line up" {
+    let services = parse_listeners("p7\ncnode\nn*:3000\np8\ncnode\nn*:3000\n")
+    assert render(services) == "PORT  PROCESS  PID   UPTIME  ADDRESS  REPO\n3000  node     7 +1  -       *        -\n"
+}
+
+test "arguments" {
+    let ok = parse_args(["3000", "--json"])
+    assert ok is .Ok(o) && o.json && o.port == .Some(3000)
+    assert parse_args(["70000"]).is_err()
+    assert parse_args(["--nope"]).is_err()
+}

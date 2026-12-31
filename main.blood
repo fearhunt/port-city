@@ -1,0 +1,58 @@
+namespace port_city
+
+const USAGE: str = "port-city: what is listening on this machine, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n"
+
+/// What the command line asked for.
+@derive(Copy)
+pub struct Options {
+    pub port: Option<u64>
+    pub json: bool
+    pub help: bool
+}
+
+/// Reads the arguments; the error is a message for the user.
+pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
+    let opts = Options { port: .None, json: false, help: false }
+    for a in args {
+        if a == "--json" {
+            opts.json = true
+        } else if a == "--help" || a == "-h" {
+            opts.help = true
+        } else {
+            let n = std.num.parse_u64(a) ?? 0
+            if n == 0 || n > 65535 {
+                return .Err("not a port or a known option: $a")
+            }
+            opts.port = .Some(n)
+        }
+    }
+    .Ok(opts)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let opts = match parse_args(std.os.args()) {
+            .Ok(o) => o
+            .Err(msg) => {
+                std.sys.Stdio.eprintln("port-city: $msg\n\n$USAGE")
+                return 2
+            }
+        }
+        if opts.help {
+            std.sys.Stdio.write_out(USAGE)?
+            return 0
+        }
+        let services = survey()?
+        if opts.port is .Some(p) {
+            services = services.filter { s => s.port == p }
+        }
+        if opts.json {
+            std.sys.Stdio.write_out("${std.json.encode(services)}\n")?
+        } else if services.is_empty() {
+            std.sys.Stdio.write_out("Nothing is listening.\n")?
+        } else {
+            std.sys.Stdio.write_out(render(services))?
+        }
+        if opts.port.is_some() && services.is_empty() { 1 } else { 0 }
+    }
+}
