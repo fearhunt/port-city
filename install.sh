@@ -26,6 +26,12 @@ blood build -o "$tmp/port-city"
 mv -f "$tmp/port-city" "$bin_dir/port-city"
 echo "Installed $bin_dir/port-city"
 
+# A background service started from this copy keeps running the old version until restarted.
+job=$HOME/Library/LaunchAgents/local.port-city.plist
+if [ -f "$job" ] && grep -qF "<string>$bin_dir/port-city</string>" "$job"; then
+    launchctl kickstart -k "gui/$(id -u)/local.port-city" && echo "Restarted the background service"
+fi
+
 case ":$PATH:" in
     *":$bin_dir:"*) echo "Run: port-city" ;;
     *)

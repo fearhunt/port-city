@@ -83,6 +83,21 @@ button.lot:hover svg { transform: translateY(-5px); }
 .lot .edge { stroke: color-mix(in srgb, var(--c) 40%, var(--ink)); stroke-width: 1; stroke-linejoin: round; }
 .lot .w { fill: var(--glass); }
 .lot .w.lit { fill: var(--lit); }
+.lot.burning { --c: #5a4a44 !important; }
+.lot.burning .w { fill: #ff7a2e; }
+.flame, .smoke { transform-box: fill-box; transform-origin: 50% 100%; }
+.flame { animation: flicker .9s ease-in-out infinite alternate; }
+.flame.b { animation-duration: .7s; animation-delay: -.3s; }
+.flame.c { animation-duration: 1.1s; animation-delay: -.6s; }
+.smoke { fill: var(--soft); opacity: 0; animation: rise 3s linear infinite; }
+.smoke.b { animation-delay: -1.5s; }
+@keyframes flicker { from { transform: scale(1, .82); } to { transform: scale(.9, 1.12); } }
+@keyframes rise { from { transform: translateY(0) scale(.6); opacity: .45; } to { transform: translateY(-34px) scale(1.7); opacity: 0; } }
+.lot.burning .tag { border-color: var(--bad); }
+#fires { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+#crash { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--bad); border-radius: 6px; }
+#crash p { margin: 0 0 8px; }
+#crash[hidden], #fires[hidden] { display: none; }
 .lot .halo { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; opacity: 0; }
 .lot.selected .halo { opacity: 1; }
 .lot:focus-visible .halo { opacity: 1; stroke-dasharray: none; stroke-width: 4; }
@@ -118,7 +133,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
   #panel.closed { transform: translateY(24px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before { transition: none !important; }
+  *, *::before { transition: none !important; animation: none !important; }
   #cars { display: none; }
 }
 </style>
@@ -127,6 +142,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
 <header>
   <h1>Port <span>City</span></h1>
   <div id="status">Connecting…</div>
+  <button class="tool" id="fires" hidden></button>
   <div class="tools">
     <button class="tool" id="out" aria-label="Zoom out">−</button>
     <button class="tool" id="in" aria-label="Zoom in">+</button>
@@ -146,6 +162,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <button class="tool" id="close" aria-label="Close details">✕</button>
     <h2><b id="p-port"></b> <span id="p-name"></span></h2>
     <p id="where"></p>
+    <div id="crash" hidden><p id="p-crash"></p><button class="tool" id="dismiss">Put out the fire</button></div>
     <p id="stopped" hidden>Stopped listening. These are its last details.</p>
     <dl>
       <dt>Addresses</dt><dd id="p-addr"></dd>
@@ -154,7 +171,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
       <dt>Directory</dt><dd id="p-cwd"></dd>
       <dt>Repo</dt><dd id="p-repo"></dd>
     </dl>
-    <h3>Used by</h3>
+    <h3 id="p-used">Used by</h3>
     <ul id="p-clients"></ul>
   </aside>
 </main>
@@ -162,6 +179,7 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
     <p><strong>Building</strong>: a service. Each floor is one process sharing the port (8 at most).</p>
     <p><strong>Lit windows</strong>: open connections from this machine, one each until all are lit.</p>
     <p><strong>Road</strong>: open connections between two. Wider and busier means more.</p>
+    <p><strong>Fire</strong>: a service that crashed. It burns until its port is used again or you put it out.</p>
     <p><strong>Small marker</strong>: a client that is not a service.</p>
 </footer>
 <script>
@@ -294,8 +312,8 @@ function face(svg, cls, points) {
   return el("polygon", { class: cls, points: points.map(p => p.join(",")).join(" ") }, svg);
 }
 
-function drawBuilding(item, floors, lights, tank) {
-  const shape = floors + ":" + lights + ":" + tank;
+function drawBuilding(item, floors, lights, tank, burning) {
+  const shape = [floors, lights, tank, burning].join();
   if (item.shape === shape) return;
   item.shape = shape;
   const svg = item.svg, h = 14 + floors * 8;
@@ -312,6 +330,7 @@ function drawBuilding(item, floors, lights, tank) {
       }
     }
     el("ellipse", { class: "t edge", cx: 0, cy: -h, rx: 34, ry: 17 }, svg);
+    if (burning) drawFire(svg, h);
     return;
   }
   face(svg, "l edge", [[-32, 0], [0, 16], [0, 16 - h], [-32, -h]]);
@@ -325,6 +344,18 @@ function drawBuilding(item, floors, lights, tank) {
       face(svg, windowClass(), [[x, low], [x + 7, low + rise], [x + 7, low + rise - 5], [x, low - 5]]);
     }
   }
+  if (burning) drawFire(svg, h);
+}
+
+// Flames on a roof at height `h`.
+function drawFire(svg, h) {
+  for (const [cls, x] of [["", -4], ["b", 6]]) el("ellipse", { class: "smoke " + cls, cx: x, cy: -h - 30, rx: 8, ry: 6 }, svg);
+  const flame = (cls, x, y, w, t, fill) =>
+    el("path", { class: "flame " + cls, fill, d: `M${x - w},${y} C${x - w * 1.3},${y - t * .45} ${x - w * .2},${y - t * .5} ${x},${y - t} C${x + w * .3},${y - t * .55} ${x + w * 1.3},${y - t * .4} ${x + w},${y} Q${x},${y + w * .6} ${x - w},${y}Z` }, svg);
+  flame("b", -12, -h, 8, 24, "#e8481f");
+  flame("c", 12, -h, 8, 27, "#e8481f");
+  flame("", 0, -h + 5, 11, 38, "#ff7a2e");
+  flame("b", 0, -h + 6, 6, 20, "#ffd35c");
 }
 
 function drawVisitor(item) {
@@ -344,8 +375,17 @@ function setTag(item, strong, text, title) {
   item.tag.title = title;
 }
 
+// Fires the reader put out. Kept in this browser, so the server stays read-only.
+const fireId = fire => fire.service.port + "@" + fire.at;
+let dismissed = [];
+try { dismissed = JSON.parse(localStorage.getItem("dismissed")) || []; } catch { }
+function dismiss(id) {
+  dismissed = [...dismissed, id].slice(-100);
+  try { localStorage.setItem("dismissed", JSON.stringify(dismissed)); } catch { }
+}
+
 // Turns the services into what should be standing and which roads join them.
-function model(services) {
+function model(services, fires) {
   const want = new Map(), links = new Map(), byPort = new Map();
   const sorted = [...services].sort((a, b) => a.port - b.port);
   for (const s of sorted) {
@@ -353,7 +393,12 @@ function model(services) {
     want.set(key, { service: s, district: districtOf(s), connections: s.clients.reduce((n, c) => n + c.connections, 0) });
     byPort.set(s.port, [...(byPort.get(s.port) || []), [key, s]]);
   }
+  for (const fire of fires) {
+    const s = fire.service;
+    want.set("s|" + s.port + "|" + s.process, { service: s, fire, district: districtOf(s), connections: 0 });
+  }
   for (const [key, entry] of [...want]) {
+    if (entry.fire) continue;
     for (const c of entry.service.clients) {
       let from = c.ports.flatMap(p => byPort.get(p) || []).find(([, s]) => s.pids.includes(c.pid))?.[0];
       if (!from) {
@@ -373,8 +418,11 @@ function model(services) {
   return { want, links };
 }
 
-function render(services) {
-  const { want, links } = model(services);
+let burning = [], latest = null;
+function render(city) {
+  latest = city;
+  const services = city.services, fires = city.fires.filter(f => !dismissed.includes(fireId(f)));
+  const { want, links } = model(services, fires);
   for (const [key, entry] of want) {
     let item = items.get(key);
     // A process that moved to another repo is a new building.
@@ -390,9 +438,10 @@ function render(services) {
       setTag(item, "", n > 1 ? name + " ×" + n : name, name + (entry.visitor.repo ? " in " + entry.visitor.repo : ""));
     } else {
       const s = entry.service, floors = Math.min(8, s.pids.length);
-      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db");
+      drawBuilding(item, floors, Math.min(floors * 4, entry.connections), entry.district.kind === "db", !!entry.fire);
+      item.node.classList.toggle("burning", !!entry.fire);
       setTag(item, String(s.port), s.process, s.port + " " + s.process);
-      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}`);
+      item.node.setAttribute("aria-label", `Port ${s.port}, ${s.process}, ${entry.fire ? "crashed: " + entry.fire.reason + ", " : ""}${entry.district.name}, ${plural(s.pids.length, "process")}, ${plural(entry.connections, "open connection")}`);
     }
   }
   for (const [key, item] of items) {
@@ -403,9 +452,13 @@ function render(services) {
   renderRoads(links);
   const count = services.length;
   setText($("status"), `${plural(count, "service")} · ${plural(links.size, "road")}`);
-  $("empty").hidden = count > 0;
+  burning = [...want].filter(([, entry]) => entry.fire).map(([key]) => key);
+  $("fires").hidden = !burning.length;
+  setText($("fires"), "🔥 " + plural(burning.length, "fire"));
+  document.title = burning.length ? "🔥 " + burning.length + " · Port City" : "Port City";
+  $("empty").hidden = want.size > 0;
   if (selected) fillPanel();
-  if (first && count) { first = false; fit(); }
+  if (first && want.size) { first = false; fit(); }
 }
 
 function remove(item) {
@@ -520,9 +573,13 @@ function fillPanel() {
   const live = !!item && !item.leaving;
   if (live) { last = item.data.service; item.node.classList.add("selected"); }
   $("stopped").hidden = live;
-  const s = last, state = JSON.stringify(s);
+  const fire = live ? item.data.fire : null;
+  const s = last, state = JSON.stringify([s, fire && fire.at]);
   if (state === shown) return;
   shown = state;
+  $("crash").hidden = !fire;
+  if (fire) setText($("p-crash"), `Crashed at ${new Date(fire.at).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })}: ${fire.reason}. These are its last details.`);
+  setText($("p-used"), fire ? "Was used by" : "Used by");
   setText($("p-port"), String(s.port));
   setText($("p-name"), s.process);
   const district = districtOf(s);
@@ -640,6 +697,15 @@ $("in").onclick = () => zoom(1.25);
 $("out").onclick = () => zoom(.8);
 $("fit").onclick = fit;
 $("close").onclick = close;
+// Each press goes to the next fire.
+$("fires").onclick = () => select(burning[(burning.indexOf(selected) + 1) % burning.length]);
+$("dismiss").onclick = () => {
+  const item = items.get(selected);
+  if (!item || !item.data.fire) return;
+  dismiss(fireId(item.data.fire));
+  close();
+  render(latest);
+};
 function legend(open) {
   $("legend").hidden = !open;
   $("key").setAttribute("aria-expanded", open);
@@ -655,11 +721,11 @@ async function poll() {
   if (busy || document.hidden) return;
   busy = true;
   try {
-    const reply = await fetch("/api/services", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const reply = await fetch("/api/city", { cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (!reply.ok) throw Object.assign(new Error("status " + reply.status), { answered: true });
-    const services = await reply.json();
+    const city = await reply.json();
     document.body.classList.remove("down");
-    render(services);
+    render(city);
   } catch (error) {
     console.warn("port-city:", error.message);
     document.body.classList.add("down");

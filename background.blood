@@ -1,0 +1,111 @@
+namespace port_city
+
+/// What launchd calls the background service.
+const LABEL: str = "local.port-city"
+
+/// Has launchd run `serve` from login on, for this user only. Installing again replaces it.
+pub fn install_service(port: u64) -> u8
+needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Stdio, std.tasks.Tasks }
+fails { std.sys.IoError } {
+    let .Some(home) = std.sys.Env.var("HOME") else {
+        std.sys.Stdio.eprintln("port-city: HOME is not set")
+        return 1
+    }
+    launchctl(["bootout", target()])?
+    // The old one lets go of its port a moment after it is told to stop.
+    let addr = std.sys.SocketAddr.localhost(port.to_u16())
+    for _ in 0..20 {
+        if occupant(addr, port) == .Nobody {
+            break
+        }
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+    }
+    if occupant(addr, port) != .Nobody {
+        std.sys.Stdio.eprintln("port-city: port $port is in use; stop what uses it, or pick another with --port N")
+        return 1
+    }
+    let path = plist_path(home)
+    std.sys.Fs.make_dir_all("$home/Library/LaunchAgents")?
+    std.sys.write_text(path, plist(std.sys.Process.self_path()?, port, "$home/Library/Logs/port-city.log"))?
+    let said = ""
+    for _ in 0..10 {
+        let out = launchctl(["bootstrap", domain(), path.clone()])?
+        if out.status == (std.sys.Exit.Code { code: 0 }) {
+            std.sys.Stdio.write_out("Port City now runs in the background, and starts when you log in.\nOpen it with: port-city serve${if port == DEFAULT_PORT { "" } else { " --port $port" }}\n")?
+            return 0
+        }
+        said = out.stderr
+        std.tasks.sleep(std.time.millis(200)) ?? ()
+    }
+    std.sys.Stdio.eprintln("port-city: launchd refused the service: ${said.trim()}")
+    1
+}
+
+/// Stops the background service and removes its file.
+pub fn uninstall_service() -> u8
+needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+fails { std.sys.IoError } {
+    let path = plist_path(std.sys.Env.var("HOME") ?? "")
+    launchctl(["bootout", target()])?
+    if std.sys.Fs.exists(path)? {
+        std.sys.Fs.remove(path)?
+        std.sys.Stdio.write_out("Port City no longer runs in the background.\n")?
+    } else {
+        std.sys.Stdio.write_out("The background service is not installed.\n")?
+    }
+    0
+}
+
+/// The launchd job: `program serve --no-open`, started at login and again if it fails.
+pub fn plist(program: str, port: u64, log: str) -> str {
+    let args = ""
+    for a in [program.clone(), "serve", "--no-open", "--port", "$port"] {
+        args.push("        <string>${xml(a)}</string>\n")
+    }
+    """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+${args}    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardErrorPath</key>
+    <string>${xml(log)}</string>
+</dict>
+</plist>
+"""
+}
+
+fn xml(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn plist_path(home: str) -> str {
+    "$home/Library/LaunchAgents/$LABEL.plist"
+}
+
+fn domain() -> str {
+    "gui/${std.os.current_euid() ?? 0}"
+}
+
+fn target() -> str {
+    "${domain()}/$LABEL"
+}
+
+fn launchctl(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("launchctl")
+    cmd.args = args.clone()
+    std.sys.Process.run_status(cmd)?
+}

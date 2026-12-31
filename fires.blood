@@ -1,0 +1,188 @@
+namespace port_city
+
+/// How long a fire burns when nobody puts it out.
+const BURN_MS: i64 = 86400000
+
+/// Most fires kept, so a service that keeps crashing on new ports cannot fill the city.
+const MAX_FIRES: u64 = 20
+
+/// `EV_ADD | EV_ONESHOT`: report a process once, when it ends.
+const ADD_ONCE: u16 = 0x11
+
+/// `NOTE_EXIT | NOTE_EXITSTATUS`: say how it ended too. macOS allows that for any process
+/// this user could signal, not only for children.
+const EXIT_WITH_STATUS: u32 = 0x84000000
+
+/// What `GET /api/city` answers.
+@derive(std.Json)
+pub struct City {
+    pub services: Vec<Service>
+    pub fires: Vec<Fire>
+}
+
+/// A service that crashed and whose port nobody has listened on since.
+@derive(std.Json)
+pub struct Fire {
+    /// As it was last seen.
+    pub service: Service
+    pub reason: str
+    /// When it was noticed, in milliseconds since 1970.
+    pub at: i64
+}
+
+/// A process being watched, and what it was last seen listening on.
+pub struct Watched {
+    pub services: Vec<Service>
+    /// Surveys since it last listened on anything.
+    pub missed: u64
+}
+
+/// What the server remembers between surveys.
+pub struct Watch {
+    /// The kernel queue that reports ended processes.
+    pub queue: i32
+    pub watched: Map<u64, Watched>
+    pub fires: Vec<Fire>
+}
+
+pub fn new_watch(queue: i32) -> Watch {
+    Watch { queue: queue, watched: Map.new(), fires: [] }
+}
+
+/// Surveys the machine and brings `w` up to date with it.
+pub fn look(mut w: Watch) -> City
+needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys }
+fails { std.sys.IoError } {
+    let services = survey()?
+    for pid in observe(mut w, services) {
+        if !watch_exit(w.queue, pid) {
+            // Another user's process, or one that has already ended.
+            let _ = w.watched.remove(pid)
+        }
+    }
+    let now = std.time.wall_ns() / 1000000
+    for e in ended(w.queue) {
+        process_ended(mut w, e.pid, e.status, now)
+    }
+    let fires = burning(w, services, now)
+    City { services: services, fires: fires }
+}
+
+/// Notes who listens on what, and puts out fires on ports that are in use again. Returns the
+/// processes not seen before.
+pub fn observe(mut w: Watch, services: Vec<Service>) -> Vec<u64> {
+    let seen: Map<u64, Watched> = Map.new()
+    for s in services {
+        for pid in s.pids {
+            let now = seen.remove(pid) ?? Watched { services: [], missed: 0 }
+            now.services.push(s.clone())
+            seen.insert(pid, now)
+        }
+    }
+    let fresh: Vec<u64> = []
+    for pid in seen.keys_view() {
+        if !w.watched.contains(pid) {
+            fresh.push(pid)
+        }
+    }
+    // A process that stopped listening may still be on its way down, so keep it for now.
+    let old = std.mem.replace(mut w.watched, seen)
+    for pid in old.keys_view() {
+        if !w.watched.contains(pid) {
+            if old.get_view(pid) is .Some(was) {
+                w.watched.insert(pid, Watched { services: was.services.clone(), missed: was.missed + 1 })
+            }
+        }
+    }
+    w.fires = w.fires.filter { f => !listening(services, f.service.port) }
+    fresh
+}
+
+/// Starts a fire for each port the process listened on, if it crashed.
+pub fn process_ended(mut w: Watch, pid: u64, status: i32, now: i64) {
+    let .Some(was) = w.watched.remove(pid) else { return }
+    let .Some(reason) = crash_reason(status) else { return }
+    // It had closed its ports well before, so they did not go down with it.
+    if was.missed > 1 {
+        return
+    }
+    for s in was.services {
+        let port = s.port
+        w.fires = w.fires.filter { f => f.service.port != port }
+        w.fires.push(Fire { service: s.clone(), reason: reason.clone(), at: now })
+    }
+    while w.fires.len() > MAX_FIRES {
+        let _ = w.fires.try_remove(0)
+    }
+}
+
+/// The fires to show. One whose port still answers is held back: either the survey is a moment
+/// older than the crash, or another worker is still serving.
+pub fn burning(w: Watch, services: Vec<Service>, now: i64) -> Vec<Fire> {
+    w.fires.filter { f => now - f.at < BURN_MS && !listening(services, f.service.port) }
+}
+
+fn listening(services: Vec<Service>, port: u64) -> bool {
+    for s in services {
+        if s.port == port {
+            return true
+        }
+    }
+    false
+}
+
+/// Why a process crashed, from its `wait` status, or nothing if it ended well or was told to
+/// stop. `kill -9` counts as being told: it is how people free a port.
+pub fn crash_reason(status: i32) -> Option<str> {
+    match std.sys.wait_exit(status) {
+        .Code { code } => match code {
+            // 128 + a signal is how shells and some servers report being stopped by it.
+            0 | 129 | 130 | 137 | 143 => .None
+            _ => .Some("exited with code $code")
+        }
+        .Signal { number } => match number {
+            // HUP, INT, QUIT, KILL, TERM, USR1, USR2 (the last is how nodemon restarts).
+            1 | 2 | 3 | 9 | 15 | 30 | 31 => .None
+            4 => .Some("illegal instruction (signal 4)")
+            5 => .Some("trap (signal 5)")
+            6 => .Some("aborted (signal 6)")
+            8 => .Some("arithmetic error (signal 8)")
+            10 => .Some("bus error (signal 10)")
+            11 => .Some("segmentation fault (signal 11)")
+            _ => .Some("ended by signal $number")
+        }
+        .Unknown => .None
+    }
+}
+
+@derive(Copy)
+pub struct Ended {
+    pub pid: u64
+    pub status: i32
+}
+
+/// Asks the kernel to report when `pid` ends. False if it will not.
+fn watch_exit(queue: i32, pid: u64) -> bool needs { std.os.KqueueSys } {
+    let change = std.os.Kevent64.change(pid, -5, ADD_ONCE, 0)
+    change.fflags = EXIT_WITH_STATUS
+    let receipt = std.os.Kevent64.zero()
+    let now = std.os.Timespec { sec: 0, nsec: 0 }
+    (try std.os.KqueueSys.kevent64_one(queue, change, 1, mut receipt, 0, 0, .Some(now))).is_ok()
+}
+
+/// The watched processes that ended since the last call.
+fn ended(queue: i32) -> Vec<Ended> needs { std.os.KqueueSys } {
+    let out: Vec<Ended> = []
+    let now = std.os.Timespec { sec: 0, nsec: 0 }
+    while true {
+        let batch = std.os.KeventBatch64 { items: [std.os.Kevent64.zero(); 64] }
+        let n = std.os.KqueueSys.kevent64_64(queue, .None, 0, mut batch, 64, 0, .Some(now)) ?? 0
+        for i in 0..n.to_u64() {
+            out.push(Ended { pid: batch.items[i].ident, status: batch.items[i].data.to_i32() })
+        }
+        if n < 64 {
+            break
+        }
+    }
+    out
+}

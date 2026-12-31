@@ -13,8 +13,8 @@ PORT  PROCESS                PID      UPTIME       ADDRESS           USED BY    
 8000  Python                 5120     01:15:40     127.0.0.1         node (web-shop)        /code/api
 ```
 
-`port-city serve` draws the same data as a city in your browser: services are buildings and
-open connections are roads. The plan is for it to show crashes too, as fires.
+`port-city serve` draws the same data as a city in your browser: services are buildings,
+open connections are roads and crashes are fires.
 
 ## Requirements
 
@@ -35,13 +35,15 @@ not on your `PATH`, the script prints the line to add. Then run `port-city` from
 
 - **Install somewhere else:** `BIN_DIR=/some/directory ./install.sh`
 - **Update:** `git pull && ./install.sh`
-- **Uninstall:** `rm ~/.local/bin/port-city`
+- **Uninstall:** `port-city service uninstall`, then `rm ~/.local/bin/port-city`
 
 ## Usage
 
 ```
 port-city [PORT] [--json]
 port-city serve [--port N] [--no-open]
+port-city service install [--port N]
+port-city service uninstall
 ```
 
 | Command | Result |
@@ -50,10 +52,12 @@ port-city serve [--port N] [--no-open]
 | `port-city 3000` | Shows only port 3000 |
 | `port-city --json` | Prints JSON instead of a table |
 | `port-city serve` | Serves the city view and opens it in your browser |
+| `port-city service install` | Keeps the city running in the background |
+| `port-city service uninstall` | Stops that |
 | `port-city --help` | Prints the usage |
 
 Exit codes: `0` on success, `1` if nothing is listening on the port you asked for or `serve`
-cannot start, and `2` for a bad argument.
+or `service` fails, and `2` for a bad argument.
 
 ## City view
 
@@ -67,20 +71,48 @@ cannot start, and `2` for a bad argument.
   windows are open connections, until all are lit.
 - **Roads** join a client to a service it has open connections to. Wider means more
   connections; the moving dots are decoration, not a measure of traffic.
+- **Fires** are services that crashed. A fire burns for a day, until something listens on the
+  port again, or until you put it out from the building's details.
 - **Click a building**, or focus it and press Enter, for its details.
 
 The page asks for new data every 2 seconds while its tab is visible. Drag or use the arrow
 keys to move; pinch on a trackpad or use `+` and `-` to zoom. Port City is itself a service, so it
 appears in its own city.
 
+## Crashes
+
+While `serve` runs, macOS tells it how each service it has seen ends:
+
+| How the process ended | Shown as |
+|---|---|
+| An error exit code, or a signal such as a segmentation fault or abort | Fire |
+| Exit code 0, Ctrl-C, `kill`, `kill -9`, or exit code 129, 130, 137 or 143 | Stopped: the building sinks |
+
+It looks for new services every 10 seconds, or every 2 while the page is open, so it can miss
+one that starts and crashes in between. If several processes share a port, there is no fire
+while one of them still serves it. Crashes of other users' processes are not seen, and fires
+are forgotten when `serve` stops.
+
+To catch crashes while no page is open, run it in the background:
+
+```sh
+port-city service install
+```
+
+This adds a launchd job for your user only, in
+`~/Library/LaunchAgents/local.port-city.plist`. It starts now and whenever you log in, and
+logs errors to `~/Library/Logs/port-city.log`. `port-city serve` then just opens the page.
+
 ## How it works
 
 Port City reads `lsof` for listening ports and working directories, and `ps` for process
-names and uptimes. It only reads: it changes nothing and sends nothing off your machine.
+names and uptimes. It sends nothing off your machine, and writes no files except the
+launchd job you ask for with `service install` and its log.
 Only `serve` uses the network, and only on loopback:
 
 - It listens on `127.0.0.1`, never on other interfaces.
-- It answers `GET /` and `GET /api/services` (the same JSON as `--json`), and nothing else.
+- It answers `GET /`, `GET /api/services` (the same JSON as `--json`) and `GET /api/city` (the
+  same with fires), and nothing else.
 - It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
   no CORS headers, so other web pages cannot read your data.
 - The page loads nothing from elsewhere.
@@ -101,7 +133,7 @@ There is no password: other programs and users on the same machine can read it w
 - [x] Ports, owners and repos
 - [x] Connections between services
 - [x] The city view
-- [ ] Crash detection
+- [x] Crash detection
 - [ ] Logs and restart for each service
 - [ ] Windows
 
@@ -120,6 +152,8 @@ blood test
 | `roads.blood` | Matches open connections to services |
 | `table.blood` | Table output |
 | `server.blood` | The local web server behind `serve` |
+| `fires.blood` | Watches how services end, and keeps the fires |
+| `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |
 | `install.sh` | Builds and installs the command |

@@ -1,0 +1,65 @@
+namespace port_city
+
+const UP: str = "p10\ncnode\nn*:3000\np20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
+const NODE_GONE: str = "p20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
+const EXIT_1: i32 = 256
+
+fn watching() -> Watch {
+    let w = new_watch(-1)
+    let _ = observe(mut w, parse_listeners(UP))
+    w
+}
+
+test "each process is new once" {
+    let w = new_watch(-1)
+    assert observe(mut w, parse_listeners(UP)).len() == 3
+    assert observe(mut w, parse_listeners(UP)).is_empty()
+}
+
+test "a crash burns once its port is gone, until the port is back" {
+    let w = watching()
+    process_ended(mut w, 10, EXIT_1, 5)
+    assert burning(w, parse_listeners(UP), 5).is_empty()
+    let _ = observe(mut w, parse_listeners(NODE_GONE))
+    let fires = burning(w, parse_listeners(NODE_GONE), 5)
+    assert fires.len() == 1
+    assert fires[0].service.port == 3000
+    assert fires[0].reason == "exited with code 1"
+    assert burning(w, parse_listeners(NODE_GONE), 5 + BURN_MS).is_empty()
+    let _ = observe(mut w, parse_listeners(UP))
+    assert w.fires.is_empty()
+}
+
+test "a crash noticed after the port has gone still burns" {
+    let w = watching()
+    let _ = observe(mut w, parse_listeners(NODE_GONE))
+    process_ended(mut w, 10, EXIT_1, 5)
+    assert burning(w, parse_listeners(NODE_GONE), 5).len() == 1
+}
+
+test "one worker crashing is not a fire while others serve" {
+    let w = watching()
+    process_ended(mut w, 20, 11, 5)
+    let _ = observe(mut w, parse_listeners("p21\ncnginx\nn*:80\n"))
+    assert w.fires.is_empty()
+}
+
+test "stopping, or failing long after closing the port, is not a crash" {
+    let w = watching()
+    process_ended(mut w, 10, 15, 5)
+    assert w.fires.is_empty()
+    let late = watching()
+    let _ = observe(mut late, parse_listeners(NODE_GONE))
+    let _ = observe(mut late, parse_listeners(NODE_GONE))
+    process_ended(mut late, 10, EXIT_1, 5)
+    assert late.fires.is_empty()
+}
+
+test "how a process ended" {
+    assert crash_reason(0).is_none()
+    assert crash_reason(2).is_none()
+    assert crash_reason(9).is_none()
+    assert crash_reason(130 * 256).is_none()
+    assert crash_reason(3 * 256) == .Some("exited with code 3")
+    assert crash_reason(11) == .Some("segmentation fault (signal 11)")
+}

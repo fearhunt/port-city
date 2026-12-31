@@ -77,3 +77,23 @@ test "serve arguments" {
     assert parse_args(["serve", "3000"]).is_err()
     assert parse_args(["3000", "serve"]).is_err()
 }
+
+test "service arguments" {
+    let plain = parse_args(["service", "install"])
+    assert plain is .Ok(a) && a.background == .Some(.Install) && a.port.is_none()
+    let port = parse_args(["service", "install", "--port", "8000"])
+    assert port is .Ok(b) && b.port == .Some(8000)
+    let remove = parse_args(["service", "uninstall"])
+    assert remove is .Ok(c) && c.background == .Some(.Uninstall)
+    assert parse_args(["service"]).is_err()
+    assert parse_args(["service", "nope"]).is_err()
+    assert parse_args(["service", "uninstall", "--port", "8000"]).is_err()
+    assert parse_args(["service", "install", "--json"]).is_err()
+}
+
+test "launchd job escapes paths" {
+    let job = plist("/code/a & b/port-city", 7717, "/logs/x.log")
+    assert job.starts_with("<?xml")
+    assert job.contains("<string>/code/a &amp; b/port-city</string>")
+    assert job.contains("<string>7717</string>")
+}

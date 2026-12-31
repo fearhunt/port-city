@@ -1,6 +1,13 @@
 namespace port_city
 
-const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n       port-city serve [--port N] [--no-open]\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n\nserve draws the services as a city on a web page, on 127.0.0.1 only:\n  --port N   port for the page (default 7717)\n  --no-open  print the address without opening a browser\n"
+const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n       port-city serve [--port N] [--no-open]\n       port-city service install [--port N]\n       port-city service uninstall\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n\nserve draws the services as a city on a web page, on 127.0.0.1 only:\n  --port N   port for the page (default 7717)\n  --no-open  print the address without opening a browser\n\nservice keeps the city running in the background from login on, so that it also sees\ncrashes while no page is open.\n"
+
+/// A change to the background service.
+@derive(Copy, Eq, Show)
+pub enum Background {
+    Install
+    Uninstall
+}
 
 /// What the command line asked for.
 @derive(Copy)
@@ -9,13 +16,14 @@ pub struct Options {
     pub port: Option<u64>
     pub serve: bool
     pub no_open: bool
+    pub background: Option<Background>
     pub json: bool
     pub help: bool
 }
 
 /// Reads the arguments; the error is a message for the user.
 pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
-    let opts = Options { port: .None, serve: false, no_open: false, json: false, help: false }
+    let opts = Options { port: .None, serve: false, no_open: false, background: .None, json: false, help: false }
     let port_next = false
     for i in 0..args.len() {
         let a = args[i].clone()
@@ -26,16 +34,24 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
             opts.help = true
         } else if i == 0 && a == "serve" {
             opts.serve = true
-        } else if opts.serve && a == "--port" {
+        } else if i == 1 && args[0] == "service" && a == "install" {
+            opts.background = .Some(.Install)
+        } else if i == 1 && args[0] == "service" && a == "uninstall" {
+            opts.background = .Some(.Uninstall)
+        } else if i == 0 && a == "service" {
+            if args.len() == 1 {
+                return .Err("service needs install or uninstall")
+            }
+        } else if (opts.serve || opts.background == .Some(.Install)) && a == "--port" {
             port_next = true
         } else if opts.serve && a == "--no-open" {
             opts.no_open = true
-        } else if !opts.serve && a == "--json" {
+        } else if opts.serve || args[0] == "service" {
+            return .Err("not an option of ${args[0]}: $a")
+        } else if a == "--json" {
             opts.json = true
-        } else if !opts.serve {
-            opts.port = .Some(parse_port(a)?)
         } else {
-            return .Err("not an option of serve: $a")
+            opts.port = .Some(parse_port(a)?)
         }
     }
     if port_next {
@@ -65,8 +81,16 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.write_out(USAGE)?
             return 0
         }
-        if opts.serve {
+        if opts.background is .Some(change) {
             provide { std.tasks.PoolTasks } {
+                return match change {
+                    .Install => install_service(opts.port ?? DEFAULT_PORT)?
+                    .Uninstall => uninstall_service()?
+                }
+            }
+        }
+        if opts.serve {
+            provide { std.tasks.PoolTasks, std.os.KqueueSys } {
                 return serve(opts.port ?? DEFAULT_PORT, !opts.no_open)?
             }
         }

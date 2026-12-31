@@ -4,8 +4,9 @@ fn get(path: str, host: str) -> Route {
     route("GET $path HTTP/1.1\r\nHost: $host\r\nAccept: */*\r\n\r\n", 7717)
 }
 
-test "the two routes and nothing else" {
+test "the routes and nothing else" {
     assert get("/", "127.0.0.1:7717") == Route.Page
+    assert get("/api/city", "127.0.0.1:7717") == Route.City
     assert get("/api/services", "localhost:7717") == Route.Services
     assert get("/api/services/", "127.0.0.1:7717") == Route.NotFound
     assert get("/favicon.ico", "127.0.0.1:7717") == Route.NotFound
