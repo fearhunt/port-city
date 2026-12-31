@@ -1,6 +1,6 @@
 namespace port_city
 
-fn get(path: str, host: str) -> Route {
+priv fn get(path: str, host: str) -> Route {
     route("GET $path HTTP/1.1\r\nHost: $host\r\nAccept: */*\r\n\r\n", 7717)
 }
 

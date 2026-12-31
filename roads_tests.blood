@@ -1,8 +1,8 @@
 namespace port_city
 
-const CITY: str = "p1\ncpostgres\nn127.0.0.1:5432\nn127.0.0.1:5432->127.0.0.1:50001\np2\ncnode\nn*:3000\nn127.0.0.1:50001->127.0.0.1:5432\nn127.0.0.1:50002->127.0.0.1:5432\nn10.0.0.2:50003->93.184.216.34:5432\np3\ncpsql\nn127.0.0.1:50004->127.0.0.1:5432\n"
+priv const CITY: str = "p1\ncpostgres\nn127.0.0.1:5432\nn127.0.0.1:5432->127.0.0.1:50001\np2\ncnode\nn*:3000\nn127.0.0.1:50001->127.0.0.1:5432\nn127.0.0.1:50002->127.0.0.1:5432\nn10.0.0.2:50003->93.184.216.34:5432\np3\ncpsql\nn127.0.0.1:50004->127.0.0.1:5432\n"
 
-fn city() -> Vec<Service> {
+priv fn city() -> Vec<Service> {
     let services = parse_listeners(CITY)
     connect(mut services, parse_links(CITY))
     services

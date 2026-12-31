@@ -1,6 +1,6 @@
 namespace port_city
 
-fn fire(port: u64, repo: str, at: i64) -> Fire {
+priv fn fire(port: u64, repo: str, at: i64) -> Fire {
     let services = parse_listeners("p1\ncnode\nn*:$port\n")
     services[0].repo = repo.clone()
     Fire { service: services[0].clone(), reason: "exited with code 1", at: at }

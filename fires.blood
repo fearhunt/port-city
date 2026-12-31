@@ -1,17 +1,17 @@
 namespace port_city
 
 /// How long a fire burns when nobody puts it out.
-const BURN_MS: i64 = 86400000
+priv const BURN_MS: i64 = 86400000
 
 /// Most fires kept, so a service that keeps crashing on new ports cannot fill the city.
-const MAX_FIRES: u64 = 20
+priv const MAX_FIRES: u64 = 20
 
 /// `EV_ADD | EV_ONESHOT`: report a process once, when it ends.
-const ADD_ONCE: u16 = 0x11
+priv const ADD_ONCE: u16 = 0x11
 
 /// `NOTE_EXIT | NOTE_EXITSTATUS`: say how it ended too. macOS allows that for any process
 /// this user could signal, not only for children.
-const EXIT_WITH_STATUS: u32 = 0x84000000
+priv const EXIT_WITH_STATUS: u32 = 0x84000000
 
 /// What `GET /api/city` answers.
 @derive(std.Json)
@@ -110,7 +110,7 @@ fails { std.sys.IoError } {
 
 /// Finds out how new services were started, while they can still be asked, and forgets those
 /// that are neither standing nor burning.
-fn learn_launches(mut w: Watch, services: Vec<Service>)
+priv fn learn_launches(mut w: Watch, services: Vec<Service>)
 needs { std.sys.Process, Sysctl }
 fails { std.sys.IoError } {
     let keep: Map<u64, Launch> = Map.new()
@@ -201,7 +201,7 @@ pub fn burning(w: Watch, services: Vec<Service>, now: i64) -> Vec<Fire> {
     w.fires.filter { f => now - f.at < BURN_MS && !listening(services, f.service.port) }
 }
 
-fn listening(services: Vec<Service>, port: u64) -> bool {
+priv fn listening(services: Vec<Service>, port: u64) -> bool {
     for s in services {
         if s.port == port {
             return true
@@ -241,7 +241,7 @@ pub struct Ended {
 }
 
 /// Asks the kernel to report when `pid` ends. False if it will not.
-fn watch_exit(queue: i32, pid: u64) -> bool needs { std.os.KqueueSys } {
+priv fn watch_exit(queue: i32, pid: u64) -> bool needs { std.os.KqueueSys } {
     let change = std.os.Kevent64.change(pid, -5, ADD_ONCE, 0)
     change.fflags = EXIT_WITH_STATUS
     let receipt = std.os.Kevent64.zero()
@@ -250,7 +250,7 @@ fn watch_exit(queue: i32, pid: u64) -> bool needs { std.os.KqueueSys } {
 }
 
 /// The watched processes that ended since the last call.
-fn ended(queue: i32) -> Vec<Ended> needs { std.os.KqueueSys } {
+priv fn ended(queue: i32) -> Vec<Ended> needs { std.os.KqueueSys } {
     let out: Vec<Ended> = []
     let now = std.os.Timespec { sec: 0, nsec: 0 }
     while true {

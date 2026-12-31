@@ -1,6 +1,6 @@
 namespace port_city
 
-const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n       port-city serve [--port N] [--no-open] [--notify]\n       port-city service install [--port N] [--no-notify]\n       port-city service uninstall\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n\nserve draws the services as a city on a web page, on 127.0.0.1 only:\n  --port N   port for the page (default 7717)\n  --no-open  print the address without opening a browser\n  --notify   show a notification when a service crashes\n\nservice keeps the city running in the background from login on, so that it also sees\ncrashes while no page is open, and notifies you of them unless you add --no-notify.\n"
+priv const USAGE: str = "port-city: what is listening on this machine, who uses it, and which repo it runs from\n\nusage: port-city [PORT] [--json]\n       port-city serve [--port N] [--no-open] [--notify]\n       port-city service install [--port N] [--no-notify]\n       port-city service uninstall\n\n  PORT     show only this port (exits 1 if nothing is listening on it)\n  --json   print JSON instead of a table\n\nserve draws the services as a city on a web page, on 127.0.0.1 only:\n  --port N   port for the page (default 7717)\n  --no-open  print the address without opening a browser\n  --notify   show a notification when a service crashes\n\nservice keeps the city running in the background from login on, so that it also sees\ncrashes while no page is open, and notifies you of them unless you add --no-notify.\n"
 
 /// A change to the background service.
 @derive(Copy, Eq, Show)
@@ -67,7 +67,7 @@ pub fn parse_args(args: Vec<str>) -> Result<Options, str> {
     .Ok(opts)
 }
 
-fn parse_port(a: str) -> Result<u64, str> {
+priv fn parse_port(a: str) -> Result<u64, str> {
     let n = std.num.parse_u64(a) ?? 0
     if n == 0 || n > 65535 {
         return .Err("not a port or a known option: $a")

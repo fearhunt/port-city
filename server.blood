@@ -4,19 +4,19 @@ namespace port_city
 pub const DEFAULT_PORT: u64 = 7717
 
 /// Connections handled at once, so one slow client does not hold up the others.
-const WORKERS: u64 = 8
+priv const WORKERS: u64 = 8
 
 /// Longest a connection may take, from accept to the last byte sent.
-const DEADLINE_MS: i64 = 5000
+priv const DEADLINE_MS: i64 = 5000
 
 /// Longest request head read before giving up on it.
-const MAX_HEAD: u64 = 8192
+priv const MAX_HEAD: u64 = 8192
 
 /// How often to look when no page is asking, so crashes are seen with the browser closed.
-const LOOK_MS: i64 = 10000
+priv const LOOK_MS: i64 = 10000
 
 /// Sent with every reply; it is also how another port-city recognises this one.
-const SERVER: str = "Server: port-city"
+priv const SERVER: str = "Server: port-city"
 
 /// What a request asks for, or why it is refused.
 @derive(Copy, Eq, Show)
@@ -79,7 +79,7 @@ pub fn route(head: str, port: u64) -> Route {
 }
 
 /// `PID` or `PID/INDEX`. Numbers only: a request never names a file.
-fn logs_route(rest: str) -> Route {
+priv fn logs_route(rest: str) -> Route {
     let parts = rest.split("/")
     let pid = std.num.parse_u64(parts[0]) ?? 0
     if pid == 0 || parts.len() > 2 {
@@ -154,7 +154,7 @@ fails { std.sys.IoError } {
 }
 
 /// Reads the saved history into `w` and claims the right to save it.
-fn open_history(mut w: Watch, state: str, file: str) -> Option<std.sys.Fs.Lock>
+priv fn open_history(mut w: Watch, state: str, file: str) -> Option<std.sys.Fs.Lock>
 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     try {
         std.sys.Fs.make_dir_all(state)?
@@ -178,7 +178,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     }
 }
 
-fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
+priv fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("open")
     cmd.args = [url.clone()]
     let opened = match try std.sys.Process.run_status(cmd) {
@@ -190,7 +190,7 @@ fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
     }
 }
 
-fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
     std.sys.Net.send(conn, std.bytes.of_str("GET /api HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n"))?
     let reply = std.bytes.Bytes.new()
     while reply.len() < MAX_HEAD && std.sys.Net.recv(conn, mut reply)? > 0 {}
@@ -199,7 +199,7 @@ fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails 
 }
 
 /// Borrows the listener: forked tasks may share a borrow, not take the socket.
-fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
+priv fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -213,7 +213,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 
 /// Keeps the watch current between requests, and saves its history to `path` unless that is
 /// empty. What fails is tried again next time.
-fn look_forever(watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
+priv fn look_forever(watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     let failing = false
     let unsaved = false
@@ -256,13 +256,13 @@ needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Kqueue
 }
 
 /// One look at a time: two at once could apply an older survey after a newer one.
-fn look_shared(watch: std.sync.Mutex<Watch>) -> City
+priv fn look_shared(watch: std.sync.Mutex<Watch>) -> City
 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl }
 fails { std.sys.IoError } {
     watch.with { mut w => look(mut w)? }
 }
 
-fn save_shared(watch: std.sync.Mutex<Watch>, path: str)
+priv fn save_shared(watch: std.sync.Mutex<Watch>, path: str)
 needs { std.sys.Fs, std.sys.Clock }
 fails { std.sys.IoError } {
     let _ = watch.with { mut w => save(mut w, path, std.time.wall_ns() / 1000000)? }
@@ -293,7 +293,7 @@ pub fn occupant(addr: std.sys.SocketAddr, port: u64) -> Occupant needs { std.sys
     }
 }
 
-fn accept_forever(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
+priv fn accept_forever(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     while true {
         match try std.sys.Net.accept(listener) {
@@ -313,7 +313,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 }
 
 /// A client that stalls gets `DEADLINE_MS` and is then told so.
-fn answer_in_time(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
+priv fn answer_in_time(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks }
 fails { std.sys.IoError } {
     try {
@@ -324,7 +324,7 @@ fails { std.sys.IoError } {
     }
 }
 
-fn answer(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
+priv fn answer(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
 needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl }
 fails { std.sys.IoError } {
     let head = std.bytes.Bytes.new()
@@ -395,7 +395,7 @@ fails { std.sys.IoError } {
 
 /// Sends one whole response. The policy header stops the page from loading anything from
 /// elsewhere; no CORS header is sent, so other sites cannot read the replies.
-fn respond(conn: std.os.Fd, status: str, kind: str, body: str)
+priv fn respond(conn: std.os.Fd, status: str, kind: str, body: str)
 needs { std.sys.Net }
 fails { std.sys.IoError } {
     let head = "HTTP/1.1 $status\r\n$SERVER\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'\r\n\r\n"

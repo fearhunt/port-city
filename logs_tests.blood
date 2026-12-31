@@ -1,14 +1,14 @@
 namespace port_city
 
-const OUT: str = "p10\nfcwd\na \ntDIR\nn/code/web-shop\nf0\nar\ntCHR\nn/dev/null\nf1\naw\ntCHR\nn/dev/null\nf2\naw\ntREG\nn/code/web-shop/logs/error.log\nf5\naw\ntREG\nn/code/web-shop/logs/access.log\nf6\nau\ntREG\nn/code/web-shop/data/binlog.000001\nf7\nar\ntREG\nn/code/web-shop/old.log\nf8\nau\ntIPv4\nn127.0.0.1:80\np11\nf2\naw\ntREG\nn/code/web-shop/logs/error.log\nf3\naw\ntREG\nn/code/web-shop/logs/Worker.ERR\np12\nf0\nar\ntCHR\nn/dev/null\n"
+priv const OUT: str = "p10\nfcwd\na \ntDIR\nn/code/web-shop\nf0\nar\ntCHR\nn/dev/null\nf1\naw\ntCHR\nn/dev/null\nf2\naw\ntREG\nn/code/web-shop/logs/error.log\nf5\naw\ntREG\nn/code/web-shop/logs/access.log\nf6\nau\ntREG\nn/code/web-shop/data/binlog.000001\nf7\nar\ntREG\nn/code/web-shop/old.log\nf8\nau\ntIPv4\nn127.0.0.1:80\np11\nf2\naw\ntREG\nn/code/web-shop/logs/error.log\nf3\naw\ntREG\nn/code/web-shop/logs/Worker.ERR\np12\nf0\nar\ntCHR\nn/dev/null\n"
 
-const TWO: str = "p10\ncnode\nn*:3000\np11\ncnode\nn*:3000\n"
+priv const TWO: str = "p10\ncnode\nn*:3000\np11\ncnode\nn*:3000\n"
 
-fn file(fd: str, access: str, name: str) -> Descriptor {
+priv fn file(fd: str, access: str, name: str) -> Descriptor {
     Descriptor { fd: fd.clone(), access: access.clone(), kind: "REG", name: name.clone() }
 }
 
-fn shown(text: str) -> LogTail {
+priv fn shown(text: str) -> LogTail {
     excerpt("/code/api/api.log", std.bytes.of_str(text).view_of(), false)
 }
 
@@ -98,7 +98,7 @@ test "nothing to show" {
 }
 
 /// Writes invented logs in `dir` and reads them back.
-fn read_back(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn read_back(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$dir/big.log"
     let big = ""
     for i in 0..20000 {

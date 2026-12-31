@@ -1,9 +1,9 @@
 namespace port_city
 
 /// How far up to look for what started a service.
-const MAX_PARENTS: u64 = 8
+priv const MAX_PARENTS: u64 = 8
 
-shareable extern service Sysctl {
+priv shareable extern service Sysctl {
     fn sysctl(name: [i32], @ptr mut old: [u8], mut old_len: u64, new: u64, new_len: u64) -> i32 fails { std.os.Errno } = "sysctl"
 }
 
@@ -99,7 +99,7 @@ pub fn origin(chain: Vec<Started>) -> Option<Origin> {
 }
 
 /// `p` as a task runner's command, such as `yarn dev` for `node /usr/local/bin/yarn dev`.
-fn runner_command(p: Started) -> Option<str> {
+priv fn runner_command(p: Started) -> Option<str> {
     if p.args.is_empty() {
         return .None
     }
@@ -118,22 +118,22 @@ fn runner_command(p: Started) -> Option<str> {
     .Some(quote_all(args))
 }
 
-fn is_title(p: Started) -> bool {
+priv fn is_title(p: Started) -> bool {
     p.args.is_empty() || (p.args[0].contains(" ") && !p.args[0].ends_with("/${p.exe}"))
 }
 
-fn is_shell(exe: str) -> bool {
+priv fn is_shell(exe: str) -> bool {
     match exe {
         "sh" | "zsh" | "bash" | "dash" | "fish" | "ksh" | "tcsh" | "nu" => true
         _ => false
     }
 }
 
-fn is_interpreter(exe: str) -> bool {
+priv fn is_interpreter(exe: str) -> bool {
     exe == "node" || exe == "deno" || exe == "ruby" || exe == "php" || exe == "Python" || exe.starts_with("python")
 }
 
-fn is_runner(name: str) -> bool {
+priv fn is_runner(name: str) -> bool {
     match name {
         "npm" | "npx" | "pnpm" | "yarn" | "bun" | "bunx" | "make" | "just" | "task" => true
         "cargo" | "go" | "uv" | "poetry" | "composer" | "rake" | "bundle" => true
@@ -142,14 +142,14 @@ fn is_runner(name: str) -> bool {
 }
 
 /// `/usr/local/bin/pnpm.cjs` as `pnpm`.
-fn program_name(path: str) -> str {
+priv fn program_name(path: str) -> str {
     let parts = path.split("/")
     let name = parts[parts.len() - 1].clone()
     let dot = name.find(".") ?? name.len()
     name[0..dot].clone()
 }
 
-fn quote_all(args: Vec<str>) -> str {
+priv fn quote_all(args: Vec<str>) -> str {
     let out = [quote(a) for a in args]
     std.text.join(out, " ")
 }
@@ -164,7 +164,7 @@ pub fn quote(s: str) -> str {
 }
 
 /// Whether a byte means nothing special to a shell.
-fn is_plain(c: u8) -> bool {
+priv fn is_plain(c: u8) -> bool {
     match c {
         '-' | '_' | '.' | '/' | ':' | '=' | '@' | '%' | '+' | ',' => true
         _ => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
@@ -184,7 +184,7 @@ pub fn parse_parents(out: str) -> Map<u64, u64> {
 }
 
 /// Asks the kernel for a process's exact arguments; `ps` would lose which spaces are in them.
-fn started(pid: u64) -> Option<Started> needs { Sysctl } {
+priv fn started(pid: u64) -> Option<Started> needs { Sysctl } {
     let buffer: Vec<u8> = Vec.filled(1048576, 0)
     let len = buffer.len()
     // CTL_KERN, KERN_PROCARGS2
@@ -223,7 +223,7 @@ pub fn parse_args_block(block: Vec<u8>, pid: u64) -> Option<Started> {
 }
 
 /// Where the next zero byte from `at` on is, or the end.
-fn zero_after(block: Vec<u8>, at: u64) -> u64 {
+priv fn zero_after(block: Vec<u8>, at: u64) -> u64 {
     let end = at
     while end < block.len() && block[end] != 0 {
         end += 1

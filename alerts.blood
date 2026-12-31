@@ -1,13 +1,13 @@
 namespace port_city
 
 /// How long a service must stay down before it is worth an alert; restarts are often quicker.
-const SETTLE_MS: i64 = 3000
+priv const SETTLE_MS: i64 = 3000
 
 /// After a crash on a port, further ones this soon after are not announced again.
-const QUIET_MS: i64 = 600000
+priv const QUIET_MS: i64 = 600000
 
 /// First port macOS hands out to programs that do not choose one.
-const FIRST_RANDOM_PORT: u64 = 49152
+priv const FIRST_RANDOM_PORT: u64 = 49152
 
 pub struct Alert {
     pub title: str
@@ -67,7 +67,7 @@ pub fn alert(fires: Vec<Fire>) -> Option<Alert> {
 }
 
 /// The repo's directory name, or the process when there is no repo.
-fn called(s: Service) -> str {
+priv fn called(s: Service) -> str {
     let parts = s.repo.split("/")
     if s.repo.is_empty() { s.process.clone() } else { parts[parts.len() - 1].clone() }
 }

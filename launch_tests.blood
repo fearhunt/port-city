@@ -1,10 +1,10 @@
 namespace port_city
 
-fn p(pid: u64, exe: str, args: Vec<str>) -> Started {
+priv fn p(pid: u64, exe: str, args: Vec<str>) -> Started {
     Started { pid: pid, exe: exe.clone(), args: args.clone() }
 }
 
-fn typed(chain: Vec<Started>) -> str {
+priv fn typed(chain: Vec<Started>) -> str {
     if origin(chain) is .Some(o) { "${o.pid} ${o.command}" } else { "none" }
 }
 

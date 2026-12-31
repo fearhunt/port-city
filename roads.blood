@@ -80,7 +80,7 @@ pub fn mark_connected(mut services: Vec<Service>, out: str) {
     }
 }
 
-fn add_client(mut clients: Vec<Client>, link: Link, ports: Vec<u64>) {
+priv fn add_client(mut clients: Vec<Client>, link: Link, ports: Vec<u64>) {
     for c in mut clients {
         if c.pid == link.pid {
             c.connections += 1
@@ -97,7 +97,7 @@ fn add_client(mut clients: Vec<Client>, link: Link, ports: Vec<u64>) {
 }
 
 /// Whether `link` is the service's end of a connection: it uses a port its process listens on.
-fn answers(services: Vec<Service>, link: Link) -> bool {
+priv fn answers(services: Vec<Service>, link: Link) -> bool {
     for s in services {
         if s.port == link.local.port && s.pids.contains(link.pid) {
             return true
@@ -107,7 +107,7 @@ fn answers(services: Vec<Service>, link: Link) -> bool {
 }
 
 /// The service that answers at `to`. An exact address wins over `*`.
-fn service_at(services: Vec<Service>, to: Address) -> Option<u64> {
+priv fn service_at(services: Vec<Service>, to: Address) -> Option<u64> {
     let found: Option<u64> = .None
     for i in 0..services.len() {
         if services[i].port == to.port {

@@ -1,7 +1,7 @@
 namespace port_city
 
 /// How long a service must go without a connection to count as forgotten.
-const FORGOTTEN_MS: i64 = 86400000
+priv const FORGOTTEN_MS: i64 = 86400000
 
 /// A service run from a repo that nobody has connected to for a long time.
 @derive(std.Json, Copy)
@@ -37,6 +37,6 @@ pub fn forgotten(used: Map<str, i64>, services: Vec<Service>, now: i64) -> Vec<F
     out
 }
 
-fn use_key(s: Service) -> str {
+priv fn use_key(s: Service) -> str {
     "${s.port}|${s.pids[0]}"
 }

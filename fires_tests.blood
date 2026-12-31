@@ -1,10 +1,10 @@
 namespace port_city
 
-const UP: str = "p10\ncnode\nn*:3000\np20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
-const NODE_GONE: str = "p20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
-const EXIT_1: i32 = 256
+priv const UP: str = "p10\ncnode\nn*:3000\np20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
+priv const NODE_GONE: str = "p20\ncnginx\nn*:80\np21\ncnginx\nn*:80\n"
+priv const EXIT_1: i32 = 256
 
-fn watching() -> Watch {
+priv fn watching() -> Watch {
     let w = new_watch(-1)
     let _ = observe(mut w, parse_listeners(UP))
     w

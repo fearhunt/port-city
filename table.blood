@@ -41,7 +41,7 @@ pub fn render(services: Vec<Service>) -> str {
     out
 }
 
-fn megabytes(kb: u64) -> str {
+priv fn megabytes(kb: u64) -> str {
     if kb < 1024 { "$kb KB" } else { "${kb / 1024} MB" }
 }
 
@@ -65,11 +65,11 @@ pub fn used_by(clients: Vec<Client>) -> str {
     std.text.join(names, ", ")
 }
 
-fn or_dash(s: str) -> str {
+priv fn or_dash(s: str) -> str {
     if s.is_empty() { "-" } else { s.clone() }
 }
 
-fn width(s: str) -> u64 {
+priv fn width(s: str) -> u64 {
     let n: u64 = 0
     for _ in s.chars() {
         n += 1

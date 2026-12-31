@@ -1,7 +1,7 @@
 namespace port_city
 
 /// What launchd calls the background service.
-const LABEL: str = "local.port-city"
+priv const LABEL: str = "local.port-city"
 
 /// Has launchd run `serve` from login on, for this user only. Installing again replaces it.
 pub fn install_service(port: u64, alerts: bool) -> u8
@@ -96,23 +96,23 @@ ${args}    </array>
 """
 }
 
-fn xml(s: str) -> str {
+priv fn xml(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
-fn plist_path(home: str) -> str {
+priv fn plist_path(home: str) -> str {
     "$home/Library/LaunchAgents/$LABEL.plist"
 }
 
-fn domain() -> str {
+priv fn domain() -> str {
     "gui/${std.os.current_euid() ?? 0}"
 }
 
-fn target() -> str {
+priv fn target() -> str {
     "${domain()}/$LABEL"
 }
 
-fn launchctl(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn launchctl(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("launchctl")
     cmd.args = args.clone()
     std.sys.Process.run_status(cmd)?

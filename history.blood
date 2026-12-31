@@ -1,13 +1,13 @@
 namespace port_city
 
 /// How long an event is kept.
-const KEEP_MS: i64 = 604800000
+priv const KEEP_MS: i64 = 604800000
 
 /// Most events kept, whatever their age.
-const MAX_EVENTS: u64 = 2000
+priv const MAX_EVENTS: u64 = 2000
 
 /// How often to save when nothing happened, so that idle times survive a restart.
-const SAVE_MS: i64 = 600000
+priv const SAVE_MS: i64 = 600000
 
 /// Something that happened in the city.
 @derive(std.Json)
@@ -93,12 +93,12 @@ pub fn record(mut w: Watch, services: Vec<Service>, now: i64) {
     }
 }
 
-fn event(s: Service, kind: str, reason: str, now: i64) -> Event {
+priv fn event(s: Service, kind: str, reason: str, now: i64) -> Event {
     Event { at: now, kind: kind.clone(), port: s.port, process: s.process.clone(), repo: s.repo.clone(), reason: reason.clone() }
 }
 
 /// Whether `s` is among `others`: on the same port, with a process in common.
-fn continues(s: Service, others: Vec<Service>) -> bool {
+priv fn continues(s: Service, others: Vec<Service>) -> bool {
     for o in others {
         if o.port == s.port {
             for pid in s.pids {
@@ -112,7 +112,7 @@ fn continues(s: Service, others: Vec<Service>) -> bool {
 }
 
 /// How the service ended: a crash of any of its processes wins over a normal end.
-fn exit_status(exits: Map<u64, i32>, s: Service) -> Option<i32> {
+priv fn exit_status(exits: Map<u64, i32>, s: Service) -> Option<i32> {
     let found: Option<i32> = .None
     for pid in s.pids {
         if exits.lookup(pid) is .Some(status) {
@@ -126,7 +126,7 @@ fn exit_status(exits: Map<u64, i32>, s: Service) -> Option<i32> {
 }
 
 /// Keeps only the exits that a service still listed, or still leaving, may need.
-fn forget_exits(mut w: Watch) {
+priv fn forget_exits(mut w: Watch) {
     let keep: Map<u64, i32> = Map.new()
     for s in w.last {
         for pid in s.pids {

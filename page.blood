@@ -2,7 +2,7 @@ namespace port_city
 
 /// The city view, sent as it is for `GET /`. It lives in a string because Blood cannot embed
 /// a file at build time, and the installed binary must not need the repo.
-const PAGE: str = r##"<!doctype html>
+priv const PAGE: str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">

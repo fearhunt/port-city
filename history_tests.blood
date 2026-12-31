@@ -1,9 +1,9 @@
 namespace port_city
 
-const BOTH: str = "p10\ncnode\nn*:3000\np20\ncredis\nn*:6379\np30\ncapp\nn*:60000\n"
-const REDIS: str = "p20\ncredis\nn*:6379\n"
+priv const BOTH: str = "p10\ncnode\nn*:3000\np20\ncredis\nn*:6379\np30\ncapp\nn*:60000\n"
+priv const REDIS: str = "p20\ncredis\nn*:6379\n"
 
-fn kinds(w: Watch) -> str {
+priv fn kinds(w: Watch) -> str {
     let out: Vec<str> = []
     for e in w.events {
         out.push("${e.kind} ${e.port}")
@@ -11,7 +11,7 @@ fn kinds(w: Watch) -> str {
     std.text.join(out, ", ")
 }
 
-fn begun() -> Watch {
+priv fn begun() -> Watch {
     let w = new_watch(-1)
     record(mut w, parse_listeners(BOTH), 1)
     w

@@ -1,6 +1,6 @@
 namespace port_city
 
-fn dev_server(connected: bool) -> Vec<Service> {
+priv fn dev_server(connected: bool) -> Vec<Service> {
     let services = parse_listeners("p1\ncnode\nn*:3000\np2\ncredis\nn*:6379\n")
     services[0].repo = "/code/web-shop"
     services[0].connected = connected
