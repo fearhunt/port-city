@@ -130,6 +130,22 @@ arguments, and then there is no command to show.
 Commands can contain passwords, so they are fetched only when you press the button, and kept in
 memory, never in a file.
 
+## Logs
+
+The details of a service that writes to a log file have a "Show logs" button, also after a
+crash. It shows the last lines, up to 200 from the last 64 KB, with the file's path, a Refresh
+button and a choice of files if there are several. It does not refresh by itself.
+
+The files are those the service has open for writing: where its standard output and error go,
+if that is a file, and others named `*.log`, `*.err` or `*.out`. A dev server started in a
+terminal usually writes only to the terminal, so there is nothing to show. Port City asks `lsof`
+for new services and again every 30 seconds, and remembers the names for after a crash.
+
+Logs can hold passwords and tokens. A file is read only when you press the button, and its
+text is never stored or copied by Port City. Terminal colours and other control characters are
+removed. While `serve` runs, any program or user on this machine can ask it for these lines,
+also for files they could not open themselves.
+
 ## History
 
 The History button lists what started, stopped and crashed in the last 7 days. "Port City
@@ -182,7 +198,9 @@ Only `serve` uses the network, and only on loopback:
 - It listens on `127.0.0.1`, never on other interfaces.
 - It answers `GET /`, `GET /api/services` (the same JSON as `--json`) and `GET /api/city` (the
   same with fires and forgotten servers) and `GET /api/history` and
-  `GET /api/launch/PID` (a start command), and nothing else.
+  `GET /api/launch/PID` (a start command), `GET /api/logs/PID` (a service's log files) and
+  `GET /api/logs/PID/INDEX` (the end of one of them), and nothing else. A request never names a
+  file: only a process id and a place in the list Port City made itself.
 - It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
   no CORS headers, so other web pages cannot read your data.
 - The page loads nothing from elsewhere.
@@ -217,10 +235,11 @@ Done:
 - [x] Forgotten servers: those with nobody connected for a day or more
 - [x] City history: what started, stopped and crashed
 - [x] Copy a service's folder and start command, to restart it yourself
+- [x] Logs for services that write to a file
 
 Later:
 
-- [ ] Logs for each service
+- [ ] Output of dev servers started in a terminal
 - [ ] A restart button for each service
 - [ ] Linux
 - [ ] Windows
@@ -246,6 +265,7 @@ blood test
 | `idle.blood` | Remembers when each service was last used |
 | `history.blood` | Records what started, stopped and crashed, and saves it |
 | `launch.blood` | Works out how a service was started |
+| `logs.blood` | Finds services' log files and reads the end of one |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `docs/` | The pictures above |

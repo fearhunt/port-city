@@ -55,6 +55,10 @@ pub struct Watch {
     pub exits: Map<u64, i32>
     /// How services run from a repo were started, by first process; see [[launches]].
     pub launches: Map<u64, Launch>
+    /// Log files open by each service, by first process, and when all were last asked for; see
+    /// [[learn_logs]].
+    pub logs: Map<u64, Vec<str>>
+    pub logs_at: i64
     /// Whether there are events to save, and when that was last done.
     pub changed: bool
     pub saved_at: i64
@@ -72,6 +76,8 @@ pub fn new_watch(queue: i32) -> Watch {
         leaving: []
         exits: Map.new()
         launches: Map.new()
+        logs: Map.new()
+        logs_at: 0
         changed: false
         saved_at: 0
     }
@@ -90,6 +96,7 @@ fails { std.sys.IoError } {
     }
     learn_launches(mut w, services)?
     let now = std.time.wall_ns() / 1000000
+    learn_logs(mut w, services, now)
     for e in ended(w.queue) {
         process_ended(mut w, e.pid, e.status, now)
         w.exits.insert(e.pid, e.status)

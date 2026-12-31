@@ -1,0 +1,325 @@
+namespace port_city
+
+/// Most of a log file read, from its end, however large it is.
+pub const TAIL_BYTES: u64 = 65536
+
+/// Most lines shown.
+pub const TAIL_LINES: u64 = 200
+
+/// Most files offered for one service.
+const MAX_FILES: u64 = 20
+
+/// How often every service is asked again, for files it has opened since.
+const RELEARN_MS: i64 = 30000
+
+/// What `GET /api/logs/PID` answers.
+@derive(std.Json)
+pub struct LogFiles {
+    pub files: Vec<str>
+}
+
+/// What `GET /api/logs/PID/INDEX` answers: the end of one file, or why there is none.
+@derive(std.Json)
+pub struct LogTail {
+    pub path: str
+    pub text: str
+    pub note: str
+}
+
+/// One open file as `lsof` tells of it.
+pub struct Descriptor {
+    pub fd: str
+    /// `r`, `w` or `u` for both.
+    pub access: str
+    pub kind: str
+    pub name: str
+}
+
+/// The log files each of `pids` has open, by pid. Only names are looked at, never contents.
+pub fn log_files(pids: Vec<u64>) -> Map<u64, Vec<str>>
+needs { std.sys.Process }
+fails { std.sys.IoError } {
+    let ids = ["${pid}" for pid in pids]
+    let cmd = std.sys.command("lsof")
+    // A range of numbers leaves out the program, its libraries and its working directory.
+    cmd.args = ["-nP", "-a", "-p", std.text.join(ids, ","), "-d", "0-999999", "-Fpfatn"]
+    // Without a locale `lsof` writes letters outside ASCII as `\xNN`, and launchd sets none.
+    cmd.env = .Some(["LC_CTYPE=UTF-8"])
+    cmd.timeout_ns = 2000000000
+    // The exit code is ignored: `lsof` exits 1 when one of the pids has since exited.
+    parse_log_files(std.sys.Process.run_status(cmd)?.stdout)
+}
+
+/// Reads `lsof -Fpfatn` output: an entry for every process listed, with no files if it has no
+/// logs open. Standard output and error come first, as `lsof` lists descriptors in order.
+pub fn parse_log_files(out: str) -> Map<u64, Vec<str>> {
+    let found: Map<u64, Vec<str>> = Map.new()
+    let pid: u64 = 0
+    let open = Descriptor { fd: "", access: "", kind: "", name: "" }
+    for line in out.lines() {
+        if line.is_empty() {
+            continue
+        }
+        let value = line[1..line.len()]
+        if line.starts_with("p") {
+            pid = std.num.parse_u64(value) ?? 0
+            if pid != 0 && !found.contains(pid) {
+                found.insert(pid, [])
+            }
+        } else if line.starts_with("f") {
+            open = Descriptor { fd: value.clone(), access: "", kind: "", name: "" }
+        } else if line.starts_with("a") {
+            open.access = value.clone()
+        } else if line.starts_with("t") {
+            open.kind = value.clone()
+        } else if line.starts_with("n") {
+            open.name = value.clone()
+            if pid != 0 && is_log(open) {
+                let files = found.remove(pid) ?? []
+                if !files.contains(value) {
+                    files.push(value.clone())
+                }
+                found.insert(pid, files)
+            }
+        }
+    }
+    found
+}
+
+/// A regular file open for writing that is standard output or error, or is named like a log.
+/// Other files held for writing, such as a database's own, are not for reading.
+pub fn is_log(open: Descriptor) -> bool {
+    let writing = open.access == "w" || open.access == "u"
+    if open.kind != "REG" || !writing || !open.name.starts_with("/") {
+        return false
+    }
+    let lower = std.text.ascii_lower_str(open.name)
+    open.fd == "1" || open.fd == "2" || lower.ends_with(".log") || lower.ends_with(".err") || lower.ends_with(".out")
+}
+
+/// The files of a service's processes together, each once.
+pub fn files_of(found: Map<u64, Vec<str>>, pids: Vec<u64>) -> Vec<str> {
+    let files: Vec<str> = []
+    for pid in pids {
+        for file in found.lookup(pid) ?? [] {
+            if files.len() < MAX_FILES && !files.contains(file) {
+                files.push(file.clone())
+            }
+        }
+    }
+    files
+}
+
+/// Keeps what `found` says about a service. Nothing found leaves what was known: a process on
+/// its way down has already closed its files.
+pub fn remember_logs(mut w: Watch, pids: Vec<u64>, found: Map<u64, Vec<str>>) {
+    let files = files_of(found, pids)
+    if !files.is_empty() || !w.logs.contains(pids[0]) {
+        w.logs.insert(pids[0], files)
+    }
+}
+
+/// Notes which log files services have open while they can still be asked, so that they can be
+/// read after a crash, and forgets those of services that are neither standing nor burning.
+pub fn learn_logs(mut w: Watch, services: Vec<Service>, now: i64)
+needs { std.sys.Process } {
+    let again = now - w.logs_at >= RELEARN_MS
+    if again {
+        w.logs_at = now
+    }
+    let ask = services.filter { s => again || !w.logs.contains(s.pids[0]) }
+    let pids: Vec<u64> = []
+    for s in ask {
+        for pid in s.pids {
+            if !pids.contains(pid) {
+                pids.push(pid)
+            }
+        }
+    }
+    let keep: Map<u64, Vec<str>> = Map.new()
+    for s in services {
+        keep_logs(w, mut keep, s.pids[0])
+    }
+    for f in w.fires {
+        keep_logs(w, mut keep, f.service.pids[0])
+    }
+    for was in w.last {
+        // Its crash may be reported a moment after its port has gone.
+        keep_logs(w, mut keep, was.pids[0])
+    }
+    w.logs = keep
+    if pids.is_empty() {
+        return
+    }
+    // Logs are extra: when they cannot be listed, the city is still drawn.
+    let found = match try log_files(pids) {
+        .Ok(files) => files
+        .Err(_) => Map.new()
+    }
+    for s in ask {
+        remember_logs(mut w, s.pids, found)
+    }
+}
+
+fn keep_logs(w: Watch, mut keep: Map<u64, Vec<str>>, pid: u64) {
+    if w.logs.lookup(pid) is .Some(files) {
+        keep.insert(pid, files)
+    }
+}
+
+/// The processes of the standing service whose first pid is `pid`.
+pub fn standing(w: Watch, pid: u64) -> Option<Vec<u64>> {
+    for s in w.last {
+        if s.pids[0] == pid {
+            return .Some(s.pids.clone())
+        }
+    }
+    .None
+}
+
+/// The log files of a standing or burning service, or nothing for any other pid.
+pub fn known_logs(w: Watch, pid: u64, now: i64) -> Option<Vec<str>> {
+    let known = standing(w, pid).is_some()
+    for f in burning(w, w.last, now) {
+        known = known || f.service.pids[0] == pid
+    }
+    if !known {
+        return .None
+    }
+    .Some(w.logs.lookup(pid) ?? [])
+}
+
+/// The end of the log file at `path`. The path must be one the server found itself.
+pub fn read_log(path: str) -> LogTail needs { std.sys.Fs } {
+    match try read_end(path) {
+        .Ok(tail) => tail
+        .Err(e) => {
+            let why = match e.kind {
+                .NotFound => "The file is no longer there: it was deleted or moved."
+                .Denied | .NotPermitted => "Port City is not allowed to read this file."
+                _ => "This file could not be read."
+            }
+            no_text(path, why)
+        }
+    }
+}
+
+fn read_end(path: str) -> LogTail needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Without blocking, as the name may now be a pipe; and not through a link put there since.
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(fd)
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if stat.kind != .File {
+        return no_text(path, "This is not a regular file, so it is not read.")
+    }
+    if stat.len == 0 {
+        return no_text(path, "The file is empty.")
+    }
+    // One byte more than shown tells whether the first line is whole.
+    let from = if stat.len > TAIL_BYTES { stat.len - TAIL_BYTES - 1 } else { 0 }
+    let bytes = std.bytes.Bytes.new()
+    let got = std.sys.Fs.read_at(fd, from, stat.len - from, mut bytes)?
+    if got == 0 {
+        return no_text(path, "The file was just emptied. Press Refresh.")
+    }
+    excerpt(path, bytes.view_of(), from > 0)
+}
+
+fn no_text(path: str, note: str) -> LogTail {
+    LogTail { path: path.clone(), text: "", note: note.clone() }
+}
+
+/// The last lines of `bytes`, the end of a file. With `cut` they start somewhere in a line,
+/// which is left out.
+pub fn excerpt(path: str, bytes: [u8], cut: bool) -> LogTail {
+    let start: u64 = 0
+    if cut {
+        while start < bytes.len() && bytes[start] != '\n' {
+            start += 1
+        }
+        start += 1
+        if start >= bytes.len() {
+            return no_text(path, "Its last line is too long to show.")
+        }
+    }
+    // A log emptied while being written to is left with zeros before the new lines.
+    while start < bytes.len() && bytes[start] == 0 {
+        start += 1
+    }
+    for i in start..bytes.len() {
+        if bytes[i] == 0 {
+            return no_text(path, "It holds binary data, not text, so it is not shown.")
+        }
+    }
+    let lines = plain_text(bytes, start).lines()
+    let first = if lines.len() > TAIL_LINES { lines.len() - TAIL_LINES } else { 0 }
+    let text = std.text.join(lines.slice(first, lines.len()), "\n")
+    if text.trim().is_empty() {
+        return no_text(path, "There is no text at the end of the file.")
+    }
+    LogTail { path: path.clone(), text: text, note: "" }
+}
+
+/// `bytes` from `start` on as text, without terminal escape sequences and other control
+/// characters. A lone carriage return, as progress bars use, starts a new line. Invalid UTF-8
+/// becomes the replacement character.
+fn plain_text(bytes: [u8], start: u64) -> str {
+    let out: Vec<u8> = []
+    let i = start
+    while i < bytes.len() {
+        let c = bytes[i]
+        if c == 27 {
+            i = after_escape(bytes, i)
+            continue
+        }
+        let next: u8 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 }
+        // U+0080 to U+009F, the second set of control characters.
+        if c == 0xC2 && next >= 0x80 && next <= 0x9F {
+            i += 2
+            continue
+        }
+        if c == '\r' {
+            if next != '\n' {
+                out.push('\n')
+            }
+        } else if c == '\n' || c == '\t' || (c >= 32 && c != 127) {
+            out.push(c)
+        }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Where the escape sequence starting at `at` ends. It never takes a line break with it.
+fn after_escape(bytes: [u8], at: u64) -> u64 {
+    let i = at + 1
+    if i >= bytes.len() {
+        return i
+    }
+    let kind = bytes[i]
+    if kind == '[' {
+        // Parameters and intermediates, then one final byte.
+        i += 1
+        while i < bytes.len() && bytes[i] >= 0x20 && bytes[i] <= 0x3F {
+            i += 1
+        }
+    } else if kind == ']' {
+        // A title or link: ends with BEL or `ESC \`.
+        i += 1
+        while i < bytes.len() && bytes[i] != 7 && bytes[i] != 27 && bytes[i] != '\n' {
+            i += 1
+        }
+        if i < bytes.len() && bytes[i] == 7 {
+            return i + 1
+        }
+        if i + 1 < bytes.len() && bytes[i] == 27 && bytes[i + 1] == '\\' {
+            return i + 2
+        }
+        return i
+    } else {
+        while i < bytes.len() && bytes[i] >= 0x20 && bytes[i] <= 0x2F {
+            i += 1
+        }
+    }
+    if i < bytes.len() && bytes[i] >= 0x30 && bytes[i] <= 0x7E { i + 1 } else { i }
+}

@@ -26,6 +26,8 @@ pub enum Route {
     Services
     History
     Launch { pid: u64 }
+    Logs { pid: u64 }
+    LogTail { pid: u64, index: u64 }
     NotFound
     NotGet
     BadHost
@@ -69,9 +71,25 @@ pub fn route(head: str, port: u64) -> Route {
     } else if request[1].starts_with("/api/launch/") {
         let pid = std.num.parse_u64(request[1].replace("/api/launch/", "")) ?? 0
         if pid == 0 { .NotFound } else { .Launch { pid: pid } }
+    } else if request[1].starts_with("/api/logs/") {
+        logs_route(request[1].replace("/api/logs/", ""))
     } else {
         .NotFound
     }
+}
+
+/// `PID` or `PID/INDEX`. Numbers only: a request never names a file.
+fn logs_route(rest: str) -> Route {
+    let parts = rest.split("/")
+    let pid = std.num.parse_u64(parts[0]) ?? 0
+    if pid == 0 || parts.len() > 2 {
+        return .NotFound
+    }
+    if parts.len() == 1 {
+        return .Logs { pid: pid }
+    }
+    let index: Option<u64> = try std.num.parse_u64(parts[1])
+    if index is .Some(i) { .LogTail { pid: pid, index: i } } else { .NotFound }
 }
 
 /// Serves the city on 127.0.0.1 until the process is stopped. Returns only if it cannot
@@ -332,6 +350,34 @@ fails { std.sys.IoError } {
             let known = watch.with { mut w => w.launches.lookup(pid) }
             if known is .Some(l) && !l.command.is_empty() {
                 respond(conn, "200 OK", "application/json", std.json.encode(l))?
+            } else {
+                respond(conn, "404 Not Found", "text/plain", "not known\n")?
+            }
+        }
+        .Logs { pid } => {
+            // A standing service is asked again, as it may have opened files since.
+            let live = watch.with { mut w => standing(w, pid) }
+            if live is .Some(pids) {
+                match try log_files(pids) {
+                    .Ok(found) => watch.with { mut w => remember_logs(mut w, pids, found) }
+                    // What was found before is still offered.
+                    .Err(_) => ()
+                }
+            }
+            let now = std.time.wall_ns() / 1000000
+            let known = watch.with { mut w => known_logs(w, pid, now) }
+            if known is .Some(files) {
+                respond(conn, "200 OK", "application/json", std.json.encode(LogFiles { files: files }))?
+            } else {
+                respond(conn, "404 Not Found", "text/plain", "not known\n")?
+            }
+        }
+        .LogTail { pid, index } => {
+            let now = std.time.wall_ns() / 1000000
+            let files = watch.with { mut w => known_logs(w, pid, now) } ?? []
+            // Read outside the lock, so a slow disk holds up only this reply.
+            if files.get_cloned(index) is .Some(path) {
+                respond(conn, "200 OK", "application/json", std.json.encode(read_log(path)))?
             } else {
                 respond(conn, "404 Not Found", "text/plain", "not known\n")?
             }

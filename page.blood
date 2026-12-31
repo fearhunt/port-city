@@ -112,6 +112,11 @@ button.lot:hover svg { transform: translateY(-5px); }
 #launch pre { margin: 0 0 8px; padding: 8px 10px; background: var(--sky); border-radius: 6px; font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
 #launch p { margin: 6px 0 0; color: var(--soft); font-size: 12.5px; }
 #launch[hidden], #launch [hidden] { display: none; }
+#logs select { width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+#logs-path { margin: 6px 0; font: 12px/1.45 ui-monospace, Menlo, monospace; }
+#logs pre { margin: 0 0 8px; padding: 8px 10px; max-height: min(280px, 32vh); overflow: auto; background: var(--sky); border-radius: 6px; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+#logs-note { margin: 6px 0 0; color: var(--soft); font-size: 12.5px; }
+#logs[hidden], #logs [hidden] { display: none; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
 .lot.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
@@ -202,6 +207,17 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
       <pre id="launch-text" hidden></pre>
       <button class="tool" id="launch-copy" hidden>Copy</button>
       <p id="launch-note" role="status"></p>
+    </div>
+    <div id="logs" hidden>
+      <h3>Logs</h3>
+      <button class="tool" id="logs-show" hidden>Show logs</button>
+      <div id="logs-view" hidden>
+        <select id="logs-file" aria-label="Log file" hidden></select>
+        <p id="logs-path"></p>
+        <pre id="logs-text" tabindex="0" aria-label="Last lines of the log" hidden></pre>
+        <button class="tool" id="logs-refresh">Refresh</button>
+      </div>
+      <p id="logs-note" role="status"></p>
     </div>
     <h3 id="p-used">Used by</h3>
     <ul id="p-clients"></ul>
@@ -645,12 +661,84 @@ async function showLaunch() {
   if (text) $("launch-copy").focus();
 }
 
+// Logs stay hidden until asked for, like the start command. The server is asked by number only:
+// the process id and the place of a file in its own list.
+const LOGS_NOTE = "They may contain passwords, so they stay hidden until you ask.";
+let logsPid = 0, logsFiles = [], logsAsked = 0;
+async function ask(url) {
+  const reply = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  return reply.ok ? reply.json() : null;
+}
+async function resetLogs(service, burnt) {
+  const pid = service.pids[0];
+  if (pid === logsPid) return;
+  logsPid = pid;
+  logsFiles = [];
+  const asked = ++logsAsked;
+  $("logs").hidden = $("logs-show").hidden = $("logs-view").hidden = true;
+  forgetLogText();
+  let list = null;
+  try { list = await ask("/api/logs/" + pid); } catch { } // the poll says when the server is away
+  if (asked !== logsAsked || !list) return;
+  logsFiles = list.files;
+  const none = !logsFiles.length;
+  $("logs").hidden = none && !service.repo;
+  $("logs-show").hidden = none;
+  setText($("logs-note"), !none ? LOGS_NOTE : burnt ? "It wrote to no log file, so there is nothing to show." : "It writes to no log file, so there is nothing to show. A dev server's output usually goes to its terminal.");
+}
+// Log text does not stay in the page once it is out of sight.
+function forgetLogText() {
+  $("logs-text").textContent = $("logs-path").textContent = "";
+}
+// Two files of the same name are told apart by their directories.
+function fileName(path, all) {
+  return all.filter(other => base(other) === base(path)).length > 1 ? path.split("/").slice(-2).join("/") : base(path);
+}
+function listFiles(chosen) {
+  const menu = $("logs-file");
+  menu.replaceChildren(...logsFiles.map((path, i) => {
+    const option = el("option", { value: i });
+    option.textContent = fileName(path, logsFiles);
+    return option;
+  }));
+  menu.selectedIndex = chosen;
+  menu.hidden = logsFiles.length < 2;
+}
+// Lists the files again, as a log may have been replaced, then reads the one chosen.
+async function showLogs() {
+  const pid = logsPid, wanted = logsFiles[$("logs-file").selectedIndex], asked = ++logsAsked;
+  let tail = null, note = "Port City no longer keeps this service's logs.";
+  try {
+    const list = await ask("/api/logs/" + pid);
+    if (asked !== logsAsked) return;
+    if (list && list.files.length) {
+      logsFiles = list.files;
+      const chosen = Math.max(0, logsFiles.indexOf(wanted));
+      listFiles(chosen);
+      tail = await ask("/api/logs/" + pid + "/" + chosen);
+    }
+  } catch { note = "Lost contact with port-city."; }
+  if (asked !== logsAsked) return;
+  const first = !$("logs-show").hidden;
+  $("logs-view").hidden = !tail && first;
+  $("logs-show").hidden = !!tail || !first;
+  setText($("logs-path"), tail ? tail.path : "");
+  const pre = $("logs-text");
+  pre.textContent = tail ? tail.text : "";
+  pre.hidden = !pre.textContent;
+  setText($("logs-note"), tail ? tail.note : note);
+  pre.scrollTop = pre.scrollHeight;
+  if (first && tail) (pre.hidden ? $("logs-refresh") : pre).focus({ preventScroll: true });
+  if (!pre.hidden) $("logs-refresh").scrollIntoView({ block: "nearest" });
+}
+
 let shown = "", last = null;
 function select(key) {
   const before = items.get(selected);
   if (before) before.node.classList.remove("selected");
   selected = key;
   shown = "";
+  logsPid = -1; // one process on two ports is still another building
   last = items.get(key).data.service;
   fillPanel();
   showHistory(false);
@@ -664,7 +752,9 @@ function close() {
   const inside = panel.contains(document.activeElement);
   if (item) item.node.classList.remove("selected");
   selected = null;
-  launchPid = -1;
+  launchPid = logsPid = -1;
+  logsAsked++;
+  forgetLogText();
   panel.classList.add("closed");
   mark();
   if (inside) (item ? item.node : stage).focus();
@@ -684,6 +774,7 @@ function fillPanel() {
   shown = state;
   $("crash").hidden = !fire;
   resetLaunch(s);
+  resetLogs(s, !!fire);
   if (fire) setText($("p-crash"), `Crashed at ${new Date(fire.at).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })}: ${fire.reason}. These are its last details.`);
   setText($("p-used"), fire ? "Was used by" : "Used by");
   setText($("p-port"), String(s.port));
@@ -864,6 +955,8 @@ $("launch-copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("launch-text").textContent); setText($("launch-note"), "Copied. Paste it into your terminal."); }
   catch { getSelection().selectAllChildren($("launch-text")); setText($("launch-note"), "Could not copy it, so it is selected: press ⌘C."); }
 };
+$("logs-show").onclick = $("logs-refresh").onclick = showLogs;
+$("logs-file").onchange = showLogs;
 $("dismiss").onclick = () => {
   const item = items.get(selected);
   if (!item || !item.data.fire) return;

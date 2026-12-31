@@ -10,9 +10,19 @@ test "the routes and nothing else" {
     assert get("/api/history", "127.0.0.1:7717") == Route.History
     assert get("/api/launch/42", "127.0.0.1:7717") == (Route.Launch { pid: 42 })
     assert get("/api/launch/x", "127.0.0.1:7717") == Route.NotFound
+    assert get("/api/logs/42", "127.0.0.1:7717") == (Route.Logs { pid: 42 })
+    assert get("/api/logs/42/0", "127.0.0.1:7717") == (Route.LogTail { pid: 42, index: 0 })
     assert get("/api/services", "localhost:7717") == Route.Services
     assert get("/api/services/", "127.0.0.1:7717") == Route.NotFound
     assert get("/favicon.ico", "127.0.0.1:7717") == Route.NotFound
+}
+
+test "logs are asked for by number only" {
+    for path in ["/api/logs", "/api/logs/", "/api/logs/x", "/api/logs/0", "/api/logs/42/", "/api/logs/42/x", "/api/logs/42/-1", "/api/logs/42/0/1", "/api/logs/42/../0", "/api/logs/42?path=/etc/hosts"] {
+        assert get(path, "127.0.0.1:7717") == Route.NotFound
+    }
+    assert get("/api/logs/42", "evil.example:7717") == Route.BadHost
+    assert route("POST /api/logs/42/0 HTTP/1.1\r\nHost: 127.0.0.1:7717\r\n\r\n", 7717) == Route.NotGet
 }
 
 test "only GET" {
