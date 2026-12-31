@@ -1,0 +1,62 @@
+namespace port_city
+
+fn p(pid: u64, exe: str, args: Vec<str>) -> Started {
+    Started { pid: pid, exe: exe.clone(), args: args.clone() }
+}
+
+fn typed(chain: Vec<Started>) -> str {
+    if origin(chain) is .Some(o) { "${o.pid} ${o.command}" } else { "none" }
+}
+
+test "npm is what was typed, through the shell it uses" {
+    let node = p(3, "node", ["node", "srv.js"])
+    let sh = p(2, "sh", ["sh", "-c", "node srv.js"])
+    let npm = p(1, "node", ["npm run dev"])
+    let zsh = p(9, "zsh", ["-zsh"])
+    assert typed([node.clone(), sh, npm.clone(), zsh.clone()]) == "1 npm run dev"
+    assert typed([node, npm, zsh]) == "1 npm run dev"
+}
+
+test "other runners, by name or as a script" {
+    let node = p(3, "node", ["node", "srv.js"])
+    assert typed([node, p(2, "node", ["node", "/usr/local/bin/pnpm.cjs", "dev"])]) == "2 pnpm dev"
+    assert typed([p(3, "api", ["target/debug/api"]), p(2, "cargo", ["/x/bin/cargo", "run"])]) == "2 cargo run"
+}
+
+test "an interpreter wins over its direct child" {
+    let node = p(3, "node", ["/bin/node", "srv.js"])
+    let nodemon = p(2, "node", ["node", "/x/nodemon", "srv.js"])
+    assert typed([node, nodemon, p(1, "zsh", ["-zsh"])]) == "2 node /x/nodemon srv.js"
+}
+
+test "editors, agents and terminals are not the command" {
+    let node = p(3, "node", ["node", "srv.js"])
+    assert typed([node.clone(), p(2, "Code Helper", ["/x/Code Helper"])]) == "3 node srv.js"
+    let sh = p(2, "zsh", ["zsh", "-c", "node srv.js"])
+    assert typed([node, sh, p(1, "agent", ["agent"])]) == "3 node srv.js"
+}
+
+test "a title is not a command" {
+    assert typed([p(3, "nginx", ["nginx: worker process"])]) == "none"
+    let next = p(3, "node", ["next-server (v15.0.0)"])
+    assert typed([next, p(2, "node", ["node", "/x/next", "dev"])]) == "2 node /x/next dev"
+    assert typed([p(3, "My App", ["/x/My App", "-a"])]) == "3 '/x/My App' -a"
+}
+
+test "words are quoted for a shell" {
+    assert quote("--port=3000") == "--port=3000"
+    assert quote("two words") == "'two words'"
+    assert quote("it's") == "'it'\\''s'"
+    assert quote("$$HOME;x") == "'$$HOME;x'"
+    assert quote("") == "''"
+}
+
+test "the kernel's argument block" {
+    let block: Vec<u8> = [2, 0, 0, 0]
+    for b in std.bytes.of_str("/bin/node\0\0\0node\0a b\0SECRET=1\0") {
+        block.push(b)
+    }
+    let got = parse_args_block(block, 7)
+    assert got is .Some(s) && s.exe == "node" && s.args == ["node", "a b"]
+    assert parse_args_block([1, 0], 7).is_none()
+}

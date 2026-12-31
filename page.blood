@@ -109,6 +109,9 @@ button.lot:hover svg { transform: translateY(-5px); }
 #events .watching { color: var(--soft); font-style: italic; }
 #events button { all: unset; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 #events button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+#launch pre { margin: 0 0 8px; padding: 8px 10px; background: var(--sky); border-radius: 6px; font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+#launch p { margin: 6px 0 0; color: var(--soft); font-size: 12.5px; }
+#launch[hidden], #launch [hidden] { display: none; }
 .glow { fill: #ff8a1f; opacity: var(--heat, 0); filter: blur(7px); transition: opacity .8s; }
 .lot.burning .glow { opacity: 0; }
 .mast { stroke: var(--ink); stroke-width: 2; }
@@ -193,6 +196,13 @@ li em { font-style: normal; color: var(--soft); white-space: nowrap; }
       <dt>Directory</dt><dd id="p-cwd"></dd>
       <dt>Repo</dt><dd id="p-repo"></dd>
     </dl>
+    <div id="launch" hidden>
+      <h3>Start again</h3>
+      <button class="tool" id="launch-show">Show command</button>
+      <pre id="launch-text" hidden></pre>
+      <button class="tool" id="launch-copy" hidden>Copy</button>
+      <p id="launch-note" role="status"></p>
+    </div>
     <h3 id="p-used">Used by</h3>
     <ul id="p-clients"></ul>
   </aside>
@@ -602,6 +612,39 @@ function mark() {
   }
 }
 
+// The start command stays hidden until asked for: it may hold a password.
+const LAUNCH_NOTE = "It may contain passwords, so it stays hidden until you ask.";
+let launchPid = 0;
+function resetLaunch(service) {
+  const pid = service.repo ? service.pids[0] : 0;
+  if (pid === launchPid) return;
+  launchPid = pid;
+  $("launch").hidden = !pid;
+  $("launch-show").hidden = false;
+  $("launch-text").hidden = $("launch-copy").hidden = true;
+  $("launch-text").textContent = "";
+  setText($("launch-note"), LAUNCH_NOTE);
+}
+const quote = s => /^[\w\-./:=@%+,]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'";
+async function showLaunch() {
+  const pid = launchPid;
+  let text = "", note = "Port City could not tell how this was started.";
+  try {
+    const reply = await fetch("/api/launch/" + pid, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (reply.ok) {
+      const launch = await reply.json();
+      text = "cd " + quote(launch.dir) + " && " + launch.command;
+      note = "Paste it into your terminal. Environment variables you had set there are not included.";
+    }
+  } catch { note = "Lost contact with port-city."; }
+  if (pid !== launchPid) return;
+  $("launch-text").textContent = text;
+  $("launch-text").hidden = $("launch-copy").hidden = !text;
+  $("launch-show").hidden = !!text;
+  setText($("launch-note"), note);
+  if (text) $("launch-copy").focus();
+}
+
 let shown = "", last = null;
 function select(key) {
   const before = items.get(selected);
@@ -621,6 +664,7 @@ function close() {
   const inside = panel.contains(document.activeElement);
   if (item) item.node.classList.remove("selected");
   selected = null;
+  launchPid = -1;
   panel.classList.add("closed");
   mark();
   if (inside) (item ? item.node : stage).focus();
@@ -639,6 +683,7 @@ function fillPanel() {
   if (state === shown) return;
   shown = state;
   $("crash").hidden = !fire;
+  resetLaunch(s);
   if (fire) setText($("p-crash"), `Crashed at ${new Date(fire.at).toLocaleString([], { dateStyle: "medium", timeStyle: "medium" })}: ${fire.reason}. These are its last details.`);
   setText($("p-used"), fire ? "Was used by" : "Used by");
   setText($("p-port"), String(s.port));
@@ -814,6 +859,11 @@ $("fit").onclick = fit;
 $("close").onclick = close;
 // Each press goes to the next fire.
 $("fires").onclick = () => select(burning[(burning.indexOf(selected) + 1) % burning.length]);
+$("launch-show").onclick = showLaunch;
+$("launch-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("launch-text").textContent); setText($("launch-note"), "Copied. Paste it into your terminal."); }
+  catch { getSelection().selectAllChildren($("launch-text")); setText($("launch-note"), "Could not copy it, so it is selected: press ⌘C."); }
+};
 $("dismiss").onclick = () => {
   const item = items.get(selected);
   if (!item || !item.data.fire) return;

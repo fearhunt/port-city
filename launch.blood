@@ -1,0 +1,232 @@
+namespace port_city
+
+/// How far up to look for what started a service.
+const MAX_PARENTS: u64 = 8
+
+shareable extern service Sysctl {
+    fn sysctl(name: [i32], @ptr mut old: [u8], mut old_len: u64, new: u64, new_len: u64) -> i32 fails { std.os.Errno } = "sysctl"
+}
+
+/// How to start a service again. Never saved: arguments may hold passwords.
+@derive(std.Json)
+pub struct Launch {
+    pub dir: str
+    pub command: str
+}
+
+/// One process, as it was started.
+pub struct Started {
+    pub pid: u64
+    /// The program file's name.
+    pub exe: str
+    pub args: Vec<str>
+}
+
+/// How each of `pids` was started, where that can be told.
+pub fn launches(pids: Vec<u64>) -> Map<u64, Launch>
+needs { std.sys.Process, Sysctl }
+fails { std.sys.IoError } {
+    let out: Map<u64, Launch> = Map.new()
+    if pids.is_empty() {
+        return out
+    }
+    let parents = parse_parents(capture("ps", ["-axo", "pid=,ppid="])?)
+    let chosen: Map<u64, Origin> = Map.new()
+    let ids: Vec<str> = []
+    for pid in pids {
+        let chain: Vec<Started> = []
+        let at = pid
+        for _ in 0..MAX_PARENTS {
+            let .Some(p) = started(at) else { break }
+            chain.push(p)
+            at = parents.lookup(at) ?? 0
+            if at <= 1 {
+                break
+            }
+        }
+        if origin(chain) is .Some(o) {
+            ids.push("${o.pid}")
+            chosen.insert(pid, o)
+        }
+    }
+    if ids.is_empty() {
+        return out
+    }
+    let cwds = parse_cwds(capture("lsof", ["-a", "-p", std.text.join(ids, ","), "-d", "cwd", "-Fpn"])?)
+    for pid in chosen.keys_view() {
+        if chosen.get_view(pid) is .Some(o) {
+            if cwds.lookup(o.pid) is .Some(dir) {
+                out.insert(pid, Launch { dir: dir, command: o.command.clone() })
+            }
+        }
+    }
+    out
+}
+
+pub struct Origin {
+    pub pid: u64
+    pub command: str
+}
+
+/// The command worth repeating, given a process and then its parents: what the user most likely
+/// typed. A task runner such as npm wins over what it ran; an interpreter, such as node running
+/// nodemon, wins over its direct child. An interactive shell ends the search.
+pub fn origin(chain: Vec<Started>) -> Option<Origin> {
+    let best: Option<Origin> = .None
+    let direct = true
+    for i in 0..chain.len() {
+        let p = chain[i].clone()
+        if is_shell(p.exe) {
+            if !p.args.contains("-c") {
+                break
+            }
+            direct = false
+            continue
+        }
+        let runner = runner_command(p)
+        if runner.is_some() {
+            best = .Some(Origin { pid: p.pid, command: runner ?? "" })
+        } else if i == 0 || (direct && is_interpreter(p.exe)) {
+            // Some programs overwrite their arguments with a title, which cannot be run.
+            if !is_title(p) {
+                best = .Some(Origin { pid: p.pid, command: quote_all(p.args) })
+            }
+        } else {
+            break
+        }
+    }
+    best
+}
+
+/// `p` as a task runner's command, such as `yarn dev` for `node /usr/local/bin/yarn dev`.
+fn runner_command(p: Started) -> Option<str> {
+    if p.args.is_empty() {
+        return .None
+    }
+    // npm replaces its arguments with one string: its name and what it was given.
+    let words = p.args[0].split(" ")
+    if words.len() > 1 && is_runner(words[0]) {
+        return .Some(p.args[0].trim().clone())
+    }
+    let first = if is_interpreter(p.exe) && p.args.len() > 1 { 1 } else { 0 }
+    let name = program_name(p.args[first])
+    if !is_runner(name) {
+        return .None
+    }
+    let args = p.args.slice(first, p.args.len())
+    args[0] = name
+    .Some(quote_all(args))
+}
+
+fn is_title(p: Started) -> bool {
+    p.args.is_empty() || (p.args[0].contains(" ") && !p.args[0].ends_with("/${p.exe}"))
+}
+
+fn is_shell(exe: str) -> bool {
+    match exe {
+        "sh" | "zsh" | "bash" | "dash" | "fish" | "ksh" | "tcsh" | "nu" => true
+        _ => false
+    }
+}
+
+fn is_interpreter(exe: str) -> bool {
+    exe == "node" || exe == "deno" || exe == "ruby" || exe == "php" || exe == "Python" || exe.starts_with("python")
+}
+
+fn is_runner(name: str) -> bool {
+    match name {
+        "npm" | "npx" | "pnpm" | "yarn" | "bun" | "bunx" | "make" | "just" | "task" => true
+        "cargo" | "go" | "uv" | "poetry" | "composer" | "rake" | "bundle" => true
+        _ => false
+    }
+}
+
+/// `/usr/local/bin/pnpm.cjs` as `pnpm`.
+fn program_name(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let dot = name.find(".") ?? name.len()
+    name[0..dot].clone()
+}
+
+fn quote_all(args: Vec<str>) -> str {
+    let out = [quote(a) for a in args]
+    std.text.join(out, " ")
+}
+
+/// `s` as one word for a shell.
+pub fn quote(s: str) -> str {
+    let plain = !s.is_empty()
+    for i in 0..s.len() {
+        plain = plain && is_plain(s.byte(i))
+    }
+    if plain { s.clone() } else { "'${s.replace("'", "'\\''")}'" }
+}
+
+/// Whether a byte means nothing special to a shell.
+fn is_plain(c: u8) -> bool {
+    match c {
+        '-' | '_' | '.' | '/' | ':' | '=' | '@' | '%' | '+' | ',' => true
+        _ => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+    }
+}
+
+/// Reads `ps -axo pid=,ppid=` into parents by pid.
+pub fn parse_parents(out: str) -> Map<u64, u64> {
+    let parents: Map<u64, u64> = Map.new()
+    for line in out.lines() {
+        let row = line.trim()
+        let end = row.find(" ") ?? row.len()
+        let pid = std.num.parse_u64(row[0..end]) ?? 0
+        parents.insert(pid, std.num.parse_u64(row[end..row.len()].trim()) ?? 0)
+    }
+    parents
+}
+
+/// Asks the kernel for a process's exact arguments; `ps` would lose which spaces are in them.
+fn started(pid: u64) -> Option<Started> needs { Sysctl } {
+    let buffer: Vec<u8> = Vec.filled(1048576, 0)
+    let len = buffer.len()
+    // CTL_KERN, KERN_PROCARGS2
+    let got = try Sysctl.sysctl([1, 49, pid.to_i32()], mut buffer, mut len, 0, 0)
+    if got.is_err() {
+        return .None
+    }
+    parse_args_block(buffer.slice(0, len), pid)
+}
+
+/// Reads a `KERN_PROCARGS2` block: the argument count, the program's path, padding, then the
+/// arguments. The environment follows and is left alone.
+pub fn parse_args_block(block: Vec<u8>, pid: u64) -> Option<Started> {
+    if block.len() < 5 {
+        return .None
+    }
+    let count = block[0].to_u64() + block[1].to_u64() * 256 + block[2].to_u64() * 65536
+    let at: u64 = 4
+    let path_end = zero_after(block, at)
+    let path = std.text.from_utf8_lossy(block.slice(at, path_end))
+    at = path_end
+    while at < block.len() && block[at] == 0 {
+        at += 1
+    }
+    let args: Vec<str> = []
+    for _ in 0..count {
+        if at >= block.len() {
+            break
+        }
+        let end = zero_after(block, at)
+        args.push(std.text.from_utf8_lossy(block.slice(at, end)))
+        at = end + 1
+    }
+    let parts = path.split("/")
+    .Some(Started { pid: pid, exe: parts[parts.len() - 1].clone(), args: args })
+}
+
+/// Where the next zero byte from `at` on is, or the end.
+fn zero_after(block: Vec<u8>, at: u64) -> u64 {
+    let end = at
+    while end < block.len() && block[end] != 0 {
+        end += 1
+    }
+    end
+}

@@ -25,6 +25,7 @@ pub enum Route {
     City
     Services
     History
+    Launch { pid: u64 }
     NotFound
     NotGet
     BadHost
@@ -65,6 +66,9 @@ pub fn route(head: str, port: u64) -> Route {
         .History
     } else if request[1] == "/api/services" {
         .Services
+    } else if request[1].starts_with("/api/launch/") {
+        let pid = std.num.parse_u64(request[1].replace("/api/launch/", "")) ?? 0
+        if pid == 0 { .NotFound } else { .Launch { pid: pid } }
     } else {
         .NotFound
     }
@@ -74,7 +78,7 @@ pub fn route(head: str, port: u64) -> Route {
 /// start or another port-city already serves it, with the exit code. The history is kept in
 /// the directory `state`.
 pub fn serve(opts: Options, state: str) -> u8
-needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks }
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks }
 fails { std.sys.IoError } {
     let port = opts.port ?? DEFAULT_PORT
     let url = "http://127.0.0.1:$port/"
@@ -178,7 +182,7 @@ fn is_port_city(conn: std.os.Fd, port: u64) -> bool needs { std.sys.Net } fails 
 
 /// Borrows the listener: forked tasks may share a borrow, not take the socket.
 fn run_workers(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
-needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         workers.push_linear(fork { look_forever(watch, path, alerts) })
@@ -192,7 +196,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 /// Keeps the watch current between requests, and saves its history to `path` unless that is
 /// empty. What fails is tried again next time.
 fn look_forever(watch: std.sync.Mutex<Watch>, path: str, alerts: bool)
-needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
+needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     let failing = false
     let unsaved = false
     let told: Map<u64, i64> = Map.new()
@@ -235,7 +239,7 @@ needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Kqueue
 
 /// One look at a time: two at once could apply an older survey after a newer one.
 fn look_shared(watch: std.sync.Mutex<Watch>) -> City
-needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys }
+needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl }
 fails { std.sys.IoError } {
     watch.with { mut w => look(mut w)? }
 }
@@ -272,7 +276,7 @@ pub fn occupant(addr: std.sys.SocketAddr, port: u64) -> Occupant needs { std.sys
 }
 
 fn accept_forever(listener: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
-needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks } {
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks } {
     while true {
         match try std.sys.Net.accept(listener) {
             .Ok(conn) => {
@@ -292,7 +296,7 @@ needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock, 
 
 /// A client that stalls gets `DEADLINE_MS` and is then told so.
 fn answer_in_time(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
-needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, std.tasks.Tasks }
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl, std.tasks.Tasks }
 fails { std.sys.IoError } {
     try {
         with_timeout(std.time.millis(DEADLINE_MS)) { answer(conn, port, watch)? }
@@ -303,7 +307,7 @@ fails { std.sys.IoError } {
 }
 
 fn answer(conn: std.os.Fd, port: u64, watch: std.sync.Mutex<Watch>)
-needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys }
+needs { std.sys.Net, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl }
 fails { std.sys.IoError } {
     let head = std.bytes.Bytes.new()
     let text = ""
@@ -323,6 +327,14 @@ fails { std.sys.IoError } {
         .History => {
             let history = watch.with { mut w => History { events: w.events.clone() } }
             respond(conn, "200 OK", "application/json", std.json.encode(history))?
+        }
+        .Launch { pid } => {
+            let known = watch.with { mut w => w.launches.lookup(pid) }
+            if known is .Some(l) && !l.command.is_empty() {
+                respond(conn, "200 OK", "application/json", std.json.encode(l))?
+            } else {
+                respond(conn, "404 Not Found", "text/plain", "not known\n")?
+            }
         }
         .Services => match try survey() {
             .Ok(services) => respond(conn, "200 OK", "application/json", std.json.encode(services))?

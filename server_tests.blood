@@ -8,6 +8,8 @@ test "the routes and nothing else" {
     assert get("/", "127.0.0.1:7717") == Route.Page
     assert get("/api/city", "127.0.0.1:7717") == Route.City
     assert get("/api/history", "127.0.0.1:7717") == Route.History
+    assert get("/api/launch/42", "127.0.0.1:7717") == (Route.Launch { pid: 42 })
+    assert get("/api/launch/x", "127.0.0.1:7717") == Route.NotFound
     assert get("/api/services", "localhost:7717") == Route.Services
     assert get("/api/services/", "127.0.0.1:7717") == Route.NotFound
     assert get("/favicon.ico", "127.0.0.1:7717") == Route.NotFound

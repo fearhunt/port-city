@@ -53,6 +53,8 @@ pub struct Watch {
     pub last: Vec<Service>
     pub leaving: Vec<Leaving>
     pub exits: Map<u64, i32>
+    /// How services run from a repo were started, by first process; see [[launches]].
+    pub launches: Map<u64, Launch>
     /// Whether there are events to save, and when that was last done.
     pub changed: bool
     pub saved_at: i64
@@ -69,6 +71,7 @@ pub fn new_watch(queue: i32) -> Watch {
         last: []
         leaving: []
         exits: Map.new()
+        launches: Map.new()
         changed: false
         saved_at: 0
     }
@@ -76,7 +79,7 @@ pub fn new_watch(queue: i32) -> Watch {
 
 /// Surveys the machine and brings `w` up to date with it.
 pub fn look(mut w: Watch) -> City
-needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys }
+needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.KqueueSys, Sysctl }
 fails { std.sys.IoError } {
     let services = survey()?
     for pid in observe(mut w, services) {
@@ -85,6 +88,7 @@ fails { std.sys.IoError } {
             let _ = w.watched.remove(pid)
         }
     }
+    learn_launches(mut w, services)?
     let now = std.time.wall_ns() / 1000000
     for e in ended(w.queue) {
         process_ended(mut w, e.pid, e.status, now)
@@ -95,6 +99,45 @@ fails { std.sys.IoError } {
     note_use(mut w.used, services, now)
     let quiet = forgotten(w.used, services, now)
     City { services: services, fires: fires, forgotten: quiet }
+}
+
+/// Finds out how new services were started, while they can still be asked, and forgets those
+/// that are neither standing nor burning.
+fn learn_launches(mut w: Watch, services: Vec<Service>)
+needs { std.sys.Process, Sysctl }
+fails { std.sys.IoError } {
+    let keep: Map<u64, Launch> = Map.new()
+    let fresh: Vec<u64> = []
+    for s in services {
+        let pid = s.pids[0]
+        if s.repo.is_empty() {
+            continue
+        }
+        if w.launches.lookup(pid) is .Some(l) {
+            keep.insert(pid, l)
+        } else if !fresh.contains(pid) {
+            fresh.push(pid)
+        }
+    }
+    for f in w.fires {
+        let pid = f.service.pids[0]
+        if w.launches.lookup(pid) is .Some(l) {
+            keep.insert(pid, l)
+        }
+    }
+    for was in w.last {
+        // Its crash may be reported a moment after its port has gone.
+        let pid = was.pids[0]
+        if w.launches.lookup(pid) is .Some(l) {
+            keep.insert(pid, l)
+        }
+    }
+    let found = launches(fresh)?
+    for pid in fresh {
+        // An empty one means it could not be told, and is not worth asking again.
+        keep.insert(pid, found.lookup(pid) ?? Launch { dir: "", command: "" })
+    }
+    w.launches = keep
 }
 
 /// Notes who listens on what, and puts out fires on ports that are in use again. Returns the

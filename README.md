@@ -87,6 +87,19 @@ The page asks for new data every 2 seconds while its tab is visible. Drag or use
 keys to move; pinch on a trackpad or use `+` and `-` to zoom. Port City is itself a service, so it
 appears in its own city.
 
+## Starting a service again
+
+The details of a service run from a repo have a "Show command" button. It gives you a line to
+paste into your terminal, such as `cd /code/web-shop && npm run dev`, also after a crash.
+
+Port City works this out from the running processes. When a task runner such as `npm`, `pnpm`,
+`make` or `cargo` started the service, you get that command; otherwise the service's own.
+Environment variables you had set in the terminal are not included. Some programs hide their
+arguments, and then there is no command to show.
+
+Commands can contain passwords, so they are fetched only when you press the button, and kept in
+memory, never in a file.
+
 ## History
 
 The History button lists what started, stopped and crashed in the last 7 days. "Port City
@@ -138,7 +151,8 @@ Only `serve` uses the network, and only on loopback:
 
 - It listens on `127.0.0.1`, never on other interfaces.
 - It answers `GET /`, `GET /api/services` (the same JSON as `--json`) and `GET /api/city` (the
-  same with fires and forgotten servers) and `GET /api/history`, and nothing else.
+  same with fires and forgotten servers) and `GET /api/history` and
+  `GET /api/launch/PID` (a start command), and nothing else.
 - It refuses requests whose `Host` is not `127.0.0.1` or `localhost` with its port, and sends
   no CORS headers, so other web pages cannot read your data.
 - The page loads nothing from elsewhere.
@@ -172,10 +186,7 @@ Done:
 - [x] Crash notifications
 - [x] Forgotten servers: those with nobody connected for a day or more
 - [x] City history: what started, stopped and crashed
-
-Next, in this order:
-
-- [ ] Copy a service's folder and start command, to restart it yourself
+- [x] Copy a service's folder and start command, to restart it yourself
 
 Later:
 
@@ -204,6 +215,7 @@ blood test
 | `alerts.blood` | Decides which crashes to announce, and shows the notification |
 | `idle.blood` | Remembers when each service was last used |
 | `history.blood` | Records what started, stopped and crashed, and saves it |
+| `launch.blood` | Works out how a service was started |
 | `background.blood` | The launchd job behind `service` |
 | `page.blood` | The city view: one HTML page, held in a string |
 | `icon.svg` | The icon; a copy is inlined in `page.blood` as the favicon |
